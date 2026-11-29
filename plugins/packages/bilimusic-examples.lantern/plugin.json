@@ -1,7 +1,7 @@
 {
   "id": "bilimusic-examples.lantern",
   "name": "灯笼橙",
-  "description": "用温暖的橙色调整 BiliMusic 的强调色。",
+  "description": "将 BiliMusic 的强调色切换为暖橙。应用会按浅色和深色主题调整实际对比度。",
   "author": "bilimusic-examples",
   "category": "theme",
   "keywords": [
