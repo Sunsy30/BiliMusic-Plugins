@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "bilimusic.daily",
+  "version": "1.0.0",
+  "contribution": {
+    "kind": "recommendation",
+    "provider": "netease"
+  }
+}

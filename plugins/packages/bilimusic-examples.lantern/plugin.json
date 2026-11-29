@@ -1,0 +1,31 @@
+{
+  "id": "bilimusic-examples.lantern",
+  "name": "灯笼橙",
+  "description": "用温暖的橙色调整 BiliMusic 的强调色。",
+  "author": "bilimusic-examples",
+  "category": "theme",
+  "keywords": [
+    "外观",
+    "主题",
+    "橙色"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "minAppVersion": "0.4.7",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [],
+      "changelog": [
+        "首次发布独立插件。"
+      ]
+    }
+  ]
+}

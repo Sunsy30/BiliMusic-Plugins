@@ -1,0 +1,33 @@
+{
+  "id": "bilimusic.feed",
+  "name": "B 站推荐",
+  "description": "在探索页浏览当前 B 站账号的个性化视频推荐。",
+  "author": "bilimusic",
+  "category": "recommendation",
+  "keywords": [
+    "B 站",
+    "哔哩哔哩",
+    "推荐"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "minAppVersion": "0.4.7",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [
+        "recommendation-account"
+      ],
+      "changelog": [
+        "首次发布独立插件。"
+      ]
+    }
+  ]
+}

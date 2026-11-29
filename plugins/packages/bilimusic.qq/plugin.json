@@ -1,0 +1,31 @@
+{
+  "id": "bilimusic.qq",
+  "name": "QQ 音乐热搜",
+  "description": "在探索页查看 QQ 音乐的热门搜索，发现正在流行的歌曲。",
+  "author": "bilimusic",
+  "category": "hot-search",
+  "keywords": [
+    "QQ 音乐",
+    "热搜",
+    "音乐"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "minAppVersion": "0.4.7",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [],
+      "changelog": [
+        "首次发布独立插件。"
+      ]
+    }
+  ]
+}

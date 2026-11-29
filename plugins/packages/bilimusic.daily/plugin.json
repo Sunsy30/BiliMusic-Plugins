@@ -1,0 +1,33 @@
+{
+  "id": "bilimusic.daily",
+  "name": "每日推荐",
+  "description": "使用已登录的网易云音乐账号获取每日推荐，并可在 BiliMusic 内匹配歌曲。",
+  "author": "bilimusic",
+  "category": "recommendation",
+  "keywords": [
+    "网易云",
+    "推荐",
+    "日推"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "minAppVersion": "0.4.7",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [
+        "recommendation-account"
+      ],
+      "changelog": [
+        "首次发布独立插件。"
+      ]
+    }
+  ]
+}

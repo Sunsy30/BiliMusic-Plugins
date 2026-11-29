@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BiliMusic 插件声明",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "version", "contribution"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?\\.[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$(?![\\s\\S])",
+      "description": "作者 ID 与插件名称用一个点分隔。"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})\\.(?:0|[1-9][0-9]{0,8})$(?![\\s\\S])"
+    },
+    "contribution": {"type": "object"}
+  },
+  "oneOf": [
+    {
+      "title": "主题",
+      "properties": {
+        "id": {"not": {"enum": ["bilimusic.bili", "bilimusic.qq", "bilimusic.netease", "bilimusic.daily", "bilimusic.feed"]}},
+        "contribution": {"$ref": "#/definitions/theme"}
+      }
+    },
+    {
+      "title": "B 站热搜（官方）",
+      "properties": {"id": {"const": "bilimusic.bili"}, "contribution": {"type": "object", "allOf": [{"$ref": "#/definitions/rankedList"}, {"properties": {"provider": {"const": "bilibili"}}}]}}
+    },
+    {
+      "title": "QQ 音乐热搜（官方）",
+      "properties": {"id": {"const": "bilimusic.qq"}, "contribution": {"type": "object", "allOf": [{"$ref": "#/definitions/rankedList"}, {"properties": {"provider": {"const": "qq"}}}]}}
+    },
+    {
+      "title": "网易云音乐热搜（官方）",
+      "properties": {"id": {"const": "bilimusic.netease"}, "contribution": {"type": "object", "allOf": [{"$ref": "#/definitions/rankedList"}, {"properties": {"provider": {"const": "netease"}}}]}}
+    },
+    {
+      "title": "每日推荐（官方）",
+      "properties": {"id": {"const": "bilimusic.daily"}, "contribution": {"type": "object", "allOf": [{"$ref": "#/definitions/recommendation"}, {"properties": {"provider": {"const": "netease"}}}]}}
+    },
+    {
+      "title": "B 站推荐（官方）",
+      "properties": {"id": {"const": "bilimusic.feed"}, "contribution": {"type": "object", "allOf": [{"$ref": "#/definitions/recommendation"}, {"properties": {"provider": {"const": "bilibili"}}}]}}
+    }
+  ],
+  "definitions": {
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "tokens"],
+      "properties": {
+        "kind": {"const": "theme"},
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accent"],
+          "properties": {
+            "accent": {"type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$", "description": "十六进制强调色，如 #A66339。"}
+          }
+        }
+      }
+    },
+    "rankedList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "provider"],
+      "properties": {
+        "kind": {"const": "rankedList"},
+        "provider": {"enum": ["bilibili", "qq", "netease"]}
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "provider"],
+      "properties": {
+        "kind": {"const": "recommendation"},
+        "provider": {"enum": ["bilibili", "netease"]}
+      }
+    }
+  }
+}

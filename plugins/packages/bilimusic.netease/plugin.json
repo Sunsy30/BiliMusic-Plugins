@@ -1,0 +1,31 @@
+{
+  "id": "bilimusic.netease",
+  "name": "网易云热搜",
+  "description": "在探索页查看网易云音乐的热门搜索，点击词条继续搜索。",
+  "author": "bilimusic",
+  "category": "hot-search",
+  "keywords": [
+    "网易云",
+    "热搜",
+    "音乐"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "minAppVersion": "0.4.7",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [],
+      "changelog": [
+        "首次发布独立插件。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "bilimusic.netease",
+  "version": "1.0.0",
+  "contribution": {
+    "kind": "rankedList",
+    "provider": "netease"
+  }
+}

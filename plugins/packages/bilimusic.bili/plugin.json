@@ -1,0 +1,31 @@
+{
+  "id": "bilimusic.bili",
+  "name": "B 站热搜",
+  "description": "在探索页查看哔哩哔哩热搜。点击榜单词条即可搜索相关内容。",
+  "author": "bilimusic",
+  "category": "hot-search",
+  "keywords": [
+    "B 站",
+    "哔哩哔哩",
+    "热搜"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "minAppVersion": "0.4.7",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [],
+      "changelog": [
+        "首次发布独立插件。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "bilimusic.qq",
+  "version": "1.0.0",
+  "contribution": {
+    "kind": "rankedList",
+    "provider": "qq"
+  }
+}
