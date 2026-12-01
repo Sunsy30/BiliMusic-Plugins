@@ -2,9 +2,9 @@ name: plugin-registry-validation
 on:
   workflow_dispatch:
   push:
-    paths: ['plugins/**', 'scripts/plugins/**', 'scripts/tests/test_plugin_catalog.mjs', '.github/workflows/plugin-validation.yml']
+    paths: ['plugins/**', 'scripts/**', '.github/workflows/plugin-validation.yml']
   pull_request:
-    paths: ['plugins/**', 'scripts/plugins/**', 'scripts/tests/test_plugin_catalog.mjs', '.github/workflows/plugin-validation.yml']
+    paths: ['plugins/**', 'scripts/**', '.github/workflows/plugin-validation.yml']
 permissions:
   contents: read
 jobs:
@@ -14,8 +14,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: node scripts/plugins/catalog.mjs validate
+      - if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.sha }}
+        run: node scripts/plugins/check-submission.mjs "$BASE" "$HEAD"
       - run: node --test scripts/tests/test_plugin_catalog.mjs

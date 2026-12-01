@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import {generateKeyPairSync} from 'node:crypto'
 import {cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
-import {buildCatalog, getPublicKeyBytes, verifyDistribution} from '../plugins/catalog.mjs'
+import {buildCatalog, buildDesktopV4, createDesktopTrust, getPublicKeyBytes, verifyDesktopV4Distribution, verifyDistribution} from '../plugins/catalog.mjs'
 import {getPackagePath, validatePluginManifest} from '../plugins/schema.mjs'
+
+import {buildPluginArchive} from '../plugins/lib/archive.mjs'
 
 const fixtures = fileURLToPath(new URL('../../plugins/', import.meta.url))
 
@@ -139,4 +142,67 @@ test('registry asset validation rejects symlinks, mislabeled files and foreign a
   await rm(asset)
   await writeFile(asset, '<script></script>')
   await assert.rejects(buildCatalog(options), /Invalid image type/)
+})
+
+test('executable submissions keep historical packages and generate a verifiable v4 catalog', async t => {
+  const {root, source, output: legacyOutput, options, publicPath} = await workspace(t, true)
+  const {privateKey, publicKey} = generateKeyPairSync('ed25519')
+  const recoveryPrivateKey = join(root, 'test-root-private.pem')
+  const recoveryPublicKey = join(root, 'test-root-public.pem')
+  await writeFile(recoveryPrivateKey, privateKey.export({type: 'pkcs8', format: 'pem'}))
+  await writeFile(recoveryPublicKey, publicKey.export({type: 'spki', format: 'pem'}))
+  const trust = join(root, 'trust.json')
+  await createDesktopTrust({output: trust, publicKey: publicPath, epoch: 1, recoveryPrivateKey, notBefore: Math.floor(Date.now() / 1000) - 60})
+
+  const id = 'bilimusic.daily'
+  const folder = join(source, 'packages', id)
+  const metadataPath = join(folder, 'plugin.json')
+  const historicalPath = join(folder, '1.0.0.json')
+  const historical = await readFile(historicalPath)
+  const metadata = JSON.parse(await readFile(metadataPath))
+  const release = {format: 'bmplugin/1', version: '2.0.0', hostApiVersion: 1, minAppVersion: '0.4.8', platforms: ['macos'], permissions: []}
+  const archivePath = join(folder, '2.0.0.bmplugin')
+  await writeFile(metadataPath, JSON.stringify({...metadata, releases: [{...release, changelog: ['可执行插件。']}, ...metadata.releases]}))
+  await writeFile(archivePath, buildPluginArchive(new Map([
+    ['manifest.json', Buffer.from(JSON.stringify({...release, id, entry: 'code/main.js'}))],
+    ['code/main.js', Buffer.from('export function activate() {}')]
+  ])))
+
+  const output = join(root, 'v4')
+  const config = {...options, output, trust, recoveryPublicKey}
+  const catalog = await buildDesktopV4(config)
+  assert.equal(catalog.schemaVersion, 4)
+  assert.equal(catalog.plugins[0].releases[0].format, 'bmplugin/1')
+  assert.deepEqual(await verifyDesktopV4Distribution({directory: output, recoveryPublicKey}), catalog)
+  await buildCatalog({...options, output: legacyOutput, publishV3: true})
+  assert.deepEqual(await readFile(historicalPath), historical)
+  await writeFile(archivePath, 'invalid archive')
+  await assert.rejects(buildDesktopV4({...config, output: join(root, 'invalid')}), /Plugin package size is out of bounds/)
+})
+
+test('the PR check allows a new executable release and rejects edits to historical declarations', async t => {
+  const {root, source} = await workspace(t, true)
+  const guard = fileURLToPath(new URL('../plugins/check-submission.mjs', import.meta.url))
+  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
+  git('init', '--initial-branch=main')
+  const plugins = join(root, 'plugins')
+  await cp(source, plugins, {recursive: true})
+  const commit = message => {
+    git('add', 'plugins')
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', message)
+    return git('rev-parse', 'HEAD')
+  }
+  const verify = (base, head) => execFileSync(process.execPath, [guard, base, head], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']})
+  const base = commit('legacy')
+  const daily = join(plugins, 'packages', 'bilimusic.daily')
+  const published = join(daily, 'plugin.json')
+  const info = JSON.parse(await readFile(published))
+  info.releases.unshift({version: '2.0.0', format: 'bmplugin/1'})
+  await writeFile(published, JSON.stringify(info))
+  await writeFile(join(daily, '2.0.0.bmplugin'), 'Guard tests the Git diff; archive validation runs independently')
+  const accepted = commit('executable')
+  assert.doesNotThrow(() => verify(base, accepted))
+  await writeFile(join(daily, '1.0.0.json'), '{}')
+  const changed = commit('modified history')
+  assert.throws(() => verify(base, changed), /Keep historical packages byte-for-byte/)
 })

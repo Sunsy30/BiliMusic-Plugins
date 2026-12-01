@@ -1,12 +1,18 @@
-export const platforms = ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony']
+import applicationRoutes from './lib/applicationServiceRoutes.json' with {type: 'json'}
+import {PLUGIN_PLATFORMS} from './lib/contract.mjs'
+import {validMinimumWebView} from './lib/webview.mjs'
+
+export const platforms = PLUGIN_PLATFORMS
 export const packageLimit = 64 * 1024
 export const catalogLimit = 2 * 1024 * 1024
 export const assetLimit = 3 * 1024 * 1024
+export const trustLimit = 4096
+export const executablePackageLimit = 16 * 1024 * 1024
 
 const idSegment = '[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?'
 const publisherPattern = new RegExp(`^${idSegment}$`)
 const pluginPattern = new RegExp(`^${idSegment}\\.${idSegment}$`)
-const versionPattern = /^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/
+const versionPattern = /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/
 const providers = {
   'bilimusic.bili': ['rankedList', 'bilibili'],
   'bilimusic.qq': ['rankedList', 'qq'],
@@ -14,6 +20,8 @@ const providers = {
   'bilimusic.daily': ['recommendation', 'netease'],
   'bilimusic.feed': ['recommendation', 'bilibili']
 }
+const builtinConnections = new Set(['bilibili', 'netease'])
+const builtinRoutes = Object.keys(applicationRoutes)
 
 function requireValue(valid, field) {
   if (!valid) throw new Error(`Invalid ${field}`)
@@ -104,10 +112,11 @@ function validateAssetPath(value, pluginId) {
   validatePattern(value.slice(prefix.length), /^[a-z0-9][a-z0-9-]{0,63}\.(?:png|jpe?g|webp)$/, 'asset file name')
 }
 
-function validateRelease(value, published) {
+function validateRelease(value, published, executable = false) {
   const fields = ['version', 'minAppVersion', 'platforms', 'permissions', 'changelog']
+  if (executable) fields.push('format', 'hostApiVersion')
   if (published) fields.push('sha256', 'size')
-  validateFields(value, 'release', fields)
+  validateFields(value, 'release', fields, executable ? ['dependencies', 'minWebView'] : [])
   validateVersion(value.version)
   validateVersion(value.minAppVersion, 'minAppVersion')
   validateList(
@@ -119,28 +128,67 @@ function validateRelease(value, published) {
     },
     1
   )
-  validateList(value.permissions, 'release permissions', 1, entry => {
-    requireValue(entry === 'recommendation-account', 'release permission')
-  })
+  if (executable) {
+    requireValue(value.format === 'bmplugin/1' && [1, 2].includes(value.hostApiVersion), 'executable package format and SDK version')
+    if (value.dependencies !== undefined) {
+      requireValue(value.hostApiVersion === 2, 'SDK version for dependencies')
+      validateList(value.dependencies, 'release dependencies', 24, entry => {
+        validateFields(entry, 'dependency', ['id', 'range'], ['optional', 'platforms'])
+        validatePattern(entry.id, pluginPattern, 'dependency id')
+        validateText(entry.range, 'dependency version range', 160)
+        requireValue(entry.optional === undefined || typeof entry.optional === 'boolean', 'optional dependency')
+        if (entry.platforms !== undefined) validateList(entry.platforms, 'dependency platforms', platforms.length, platform => requireValue(value.platforms.includes(platform), 'dependency platform'), 1)
+      })
+      requireValue(new Set(value.dependencies.map(entry => entry.id)).size === value.dependencies.length, 'duplicate dependency')
+    }
+    validateList(value.permissions, 'release permissions', 64, entry => {
+      validateFields(entry, 'release permission', ['name'], ['required', 'platforms', 'scope'])
+      validatePattern(entry.name, /^[a-z]+(?:\.[a-z]+)+$/u, 'release permission name')
+      requireValue(entry.required === undefined || typeof entry.required === 'boolean', 'required permission')
+      if (entry.platforms !== undefined) validateList(entry.platforms, 'permission platforms', platforms.length, platform => requireValue(value.platforms.includes(platform), 'permission platform'), 1)
+    })
+    requireValue(new Set(value.permissions.map(permission => permission.name)).size === value.permissions.length, 'duplicate permission names')
+    if (value.minWebView !== undefined) requireValue(validMinimumWebView(value.minWebView, value.platforms, value.permissions), 'release WebView requirements')
+  } else {
+    validateList(value.permissions, 'release permissions', 1, entry => {
+      requireValue(entry === 'recommendation-account', 'release permission')
+    })
+  }
   validateList(value.changelog, 'release changelog', 20, entry => validateText(entry, 'changelog entry', 300), 1)
   if (published) {
     validatePattern(value.sha256, /^[0-9a-f]{64}$/, 'release sha256')
-    requireValue(Number.isSafeInteger(value.size) && value.size > 0 && value.size <= packageLimit, 'release size')
+    requireValue(Number.isSafeInteger(value.size) && value.size > 0 && value.size <= (executable ? executablePackageLimit : packageLimit), 'release size')
   }
 }
 
-export function validatePluginEntry(value, published = false) {
+export function validatePluginEntry(value, published = false, format = 'legacy') {
   validateFields(value, 'plugin entry', ['id', 'name', 'description', 'author', 'category', 'keywords', 'releases'], ['icon', 'screenshots'])
   validatePattern(value.id, pluginPattern, 'plugin id')
   validatePattern(value.author, publisherPattern, 'author id')
   requireValue(value.id.split('.')[0] === value.author, 'plugin publisher namespace')
   validateText(value.name, 'plugin name', 120)
   validateText(value.description, 'plugin description', 1000)
-  requireValue(['recommendation', 'hot-search', 'theme'].includes(value.category), 'plugin category')
+  requireValue((format === 'legacy' ? ['recommendation', 'hot-search', 'theme'] : ['recommendation', 'hot-search', 'theme', 'tool', 'provider']).includes(value.category), 'plugin category')
   validateList(value.keywords, 'plugin keywords', 20, entry => validateText(entry, 'keyword', 80))
   if (value.icon !== undefined) validateAssetPath(value.icon, value.id)
   if (value.screenshots !== undefined) validateList(value.screenshots, 'screenshots', 8, entry => validateAssetPath(entry, value.id))
-  validateList(value.releases, 'plugin releases', 100, entry => validateRelease(entry, published), 1)
+  validateList(
+    value.releases,
+    'plugin releases',
+    100,
+    entry => {
+      if (format !== 'legacy' && entry.format === 'bmplugin/1') {
+        validateRelease(entry, published, true)
+      } else if (format === 'v3') {
+        const {format, hostApiVersion, ...legacy} = entry
+        requireValue(format === 'declaration/1' && hostApiVersion === 1, 'legacy format in v3 catalogue')
+        validateRelease(legacy, published)
+      } else {
+        validateRelease(entry, published)
+      }
+    },
+    1
+  )
   const versions = value.releases.map(release => release.version)
   requireValue(
     versions.every((version, index) => index === 0 || compareVersions(versions[index - 1], version) > 0),
@@ -183,6 +231,192 @@ export function validateCatalog(value) {
   return validateRevocations(value.revoked ?? [], value.plugins)
 }
 
+export function validateCatalogV2(value) {
+  validateFields(value, 'v2 catalog', ['schemaVersion', 'signingEpoch', 'revision', 'expiresAt', 'authors', 'plugins', 'revoked'])
+  requireValue(value.schemaVersion === 2, 'v2 catalog schemaVersion')
+  requireValue(Number.isSafeInteger(value.signingEpoch) && value.signingEpoch >= 0, 'catalog signing epoch')
+  validateList(
+    value.plugins,
+    'v2 catalog plugins',
+    2000,
+    item => {
+      validateFields(item, 'v2 plugin', ['hostApiVersion', 'entry'])
+      requireValue(item.hostApiVersion === 1, 'plugin host API version')
+    },
+    1
+  )
+  const catalog = {
+    schemaVersion: 1,
+    revision: value.revision,
+    expiresAt: value.expiresAt,
+    authors: value.authors,
+    plugins: value.plugins.map(item => item.entry),
+    revoked: value.revoked
+  }
+  validateCatalog(catalog)
+  return catalog
+}
+
+export const desktopSnapshotLifetime = 90 * 24 * 60 * 60
+
+export function validateDesktopTrust(value) {
+  validateFields(value, 'desktop trust', ['schemaVersion', 'purpose', 'epoch', 'keyId', 'publicKey', 'notBefore', 'expiresAt'])
+  requireValue(value.schemaVersion === 1 && value.purpose === 'desktop-plugins', 'desktop trust purpose')
+  requireValue(Number.isSafeInteger(value.epoch) && value.epoch > 0, 'desktop trust epoch')
+  requireValue(typeof value.keyId === 'string' && /^[a-f0-9]{64}$/u.test(value.keyId), 'desktop trust key identifier')
+  requireValue(typeof value.publicKey === 'string', 'desktop trust public key')
+  requireValue(Number.isSafeInteger(value.notBefore) && value.notBefore > 0 && Number.isSafeInteger(value.expiresAt) && value.expiresAt > value.notBefore, 'desktop trust validity')
+}
+
+export function validateCatalogV4(value) {
+  const {schemaVersion, epoch, keyId, issuedAt, ...payload} = value
+  requireValue(schemaVersion === 4, 'v4 catalog schemaVersion')
+  requireValue(Number.isSafeInteger(epoch) && epoch > 0, 'v4 catalog epoch')
+  requireValue(typeof keyId === 'string' && /^[a-f0-9]{64}$/u.test(keyId), 'v4 catalog key identifier')
+  requireValue(Number.isSafeInteger(issuedAt) && issuedAt > 0 && payload.expiresAt > issuedAt && payload.expiresAt - issuedAt <= desktopSnapshotLifetime, 'v4 catalog validity')
+  requireValue(!Object.hasOwn(payload, 'signingEpoch'), 'v4 catalog fields')
+  validateCatalogV3({...payload, schemaVersion: 3, signingEpoch: epoch})
+  return value
+}
+
+export function validateCatalogV3(value) {
+  validateFields(value, 'v3 catalog', ['schemaVersion', 'signingEpoch', 'revision', 'expiresAt', 'authors', 'plugins', 'revoked'], ['serviceDescriptors'])
+  requireValue(value.schemaVersion === 3, 'v3 catalog schemaVersion')
+  requireValue(Number.isSafeInteger(value.signingEpoch) && value.signingEpoch >= 0, 'catalog signing epoch')
+  requireValue(Number.isSafeInteger(value.revision) && value.revision > 0, 'catalog revision')
+  requireValue(Number.isSafeInteger(value.expiresAt) && value.expiresAt > 0, 'catalog expiry')
+  validateList(value.authors, 'catalog authors', 2000, validateAuthor, 1)
+  validateList(value.plugins, 'catalog plugins', 2000, plugin => validatePluginEntry(plugin, true, 'v3'), 1)
+  const authors = new Set(value.authors.map(author => author.id))
+  requireValue(authors.size === value.authors.length, 'duplicate authors')
+  requireValue(new Set(value.plugins.map(plugin => plugin.id)).size === value.plugins.length, 'duplicate plugins')
+  requireValue(
+    value.plugins.every(plugin => authors.has(plugin.author)),
+    'plugin author reference'
+  )
+  validateRevocations(value.revoked, value.plugins)
+  validateList(value.serviceDescriptors ?? [], 'catalog service descriptors', 100, descriptor => {
+    validateFields(descriptor, 'service descriptor', ['id', 'label', 'auth', 'routes'])
+    validatePattern(descriptor.id, pluginPattern, 'service descriptor ID')
+    requireValue(descriptor.id.length <= 80, 'service descriptor ID length')
+    requireValue(authors.has(descriptor.id.split('.')[0]), 'service descriptor author')
+    validateText(descriptor.label, 'service label', 120)
+    validateServiceAuth(descriptor.auth)
+    validateList(descriptor.routes, 'service routes', 40, validateServiceRoute, 1)
+    requireValue(new Set(descriptor.routes.map(route => route.id)).size === descriptor.routes.length, 'duplicate route ID')
+    requireValue(
+      descriptor.routes.every(route => descriptor.id.length + 1 + route.id.length <= 96),
+      'qualified service route length'
+    )
+  })
+  requireValue(new Set((value.serviceDescriptors ?? []).map(service => service.id)).size === (value.serviceDescriptors ?? []).length, 'duplicate service ID')
+  return value
+}
+
+function httpsLocation(value) {
+  if (typeof value !== 'string' || Buffer.byteLength(value) > 400 || !value.startsWith('https://') || value.includes('\\')) return false
+  try {
+    const url = new URL(value)
+    return !url.username && !url.password && !url.hash && url.hostname.includes('.') && !url.hostname.endsWith('.') && !/^\d+\.\d+\.\d+\.\d+$/u.test(url.hostname) && !/\.(?:localhost|local|internal)$/u.test(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+function validateServiceAuth(value) {
+  if (value?.kind === 'oauth2-pkce') {
+    validateFields(value, 'oauth2 descriptor', ['kind', 'authorizeUrl', 'tokenUrl', 'clientId', 'scopes'])
+    requireValue(httpsLocation(value.authorizeUrl) && httpsLocation(value.tokenUrl), 'OAuth location')
+    const reserved = ['response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', 'code_challenge_method']
+    requireValue(
+      reserved.every(name => !new URL(value.authorizeUrl).searchParams.has(name)),
+      'host-owned OAuth query arguments'
+    )
+    validateText(value.clientId, 'OAuth client ID', 250)
+    validateList(value.scopes, 'OAuth scopes', 32, scope => {
+      validateText(scope, 'scope', 120)
+      requireValue(!/\s/u.test(scope), 'individual OAuth scope')
+    })
+    requireValue(new Set(value.scopes).size === value.scopes.length, 'duplicate OAuth scopes')
+  } else {
+    validateFields(value, 'API key descriptor', ['kind', 'promptLabel', 'header'])
+    requireValue(value.kind === 'api-key', 'service authorization')
+    validateText(value.promptLabel, 'API key prompt', 120)
+    validatePattern(value.header, /^[a-zA-Z][a-zA-Z0-9-]{0,60}$/u, 'credential header')
+    requireValue(!/^(?:cookie|set-cookie|host|location|proxy-authorization|connection|content-length|transfer-encoding|expect)$/iu.test(value.header), 'restricted credential header')
+  }
+}
+
+function validateServiceRoute(value) {
+  validateFields(value, 'service route', ['id', 'origin', 'pathTemplate', 'method', 'parameters', 'response'], ['guest'])
+  validatePattern(value.id, /^[a-z][a-z0-9-]{0,63}$/u, 'route ID')
+  requireValue(httpsLocation(value.origin) && new URL(value.origin).origin === value.origin, 'route origin')
+  validatePattern(value.pathTemplate, /^\/(?!\/)[a-zA-Z0-9_/{}.-]{0,200}$/u, 'route path')
+  requireValue(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(value.method), 'route method')
+  requireValue(value.guest === undefined || typeof value.guest === 'boolean', 'guest flag')
+  validateList(value.parameters, 'route parameters', 32, name => {
+    validatePattern(name, /^[a-z]\w{0,63}$/u, 'route parameter')
+    requireValue(!['constructor', 'prototype'].includes(name), 'reserved route parameter')
+  })
+  const names = new Set(value.parameters)
+  requireValue(names.size === value.parameters.length, 'duplicate route parameters')
+  const placeholders = new Set()
+  requireValue(
+    value.pathTemplate === '/' ||
+      value.pathTemplate
+        .slice(1)
+        .split('/')
+        .every(segment => {
+          if (segment.startsWith('{') && segment.endsWith('}')) {
+            const parameter = segment.slice(1, -1)
+            if (!names.has(parameter) || placeholders.has(parameter)) return false
+            placeholders.add(parameter)
+            return true
+          }
+          return segment !== '.' && segment !== '..' && /^[A-Za-z0-9_.-]+$/u.test(segment)
+        }),
+    'route path segments'
+  )
+  validateList(
+    value.response,
+    'route response fields',
+    128,
+    name => {
+      validatePattern(name, /^[a-zA-Z][a-zA-Z0-9_.]{0,127}$/u, 'route response field')
+      requireValue(
+        name.split('.').every(part => /^[A-Za-z]\w*$/u.test(part) && !['constructor', 'prototype'].includes(part)),
+        'route response path'
+      )
+    },
+    1
+  )
+  requireValue(new Set(value.response).size === value.response.length, 'duplicate route response fields')
+}
+
+export function validateServiceReferences(release, descriptors) {
+  if (release.format !== 'bmplugin/1') return
+  const connections = new Set([...builtinConnections, ...descriptors.map(descriptor => descriptor.id)])
+  const routes = new Set([...builtinRoutes, ...descriptors.flatMap(descriptor => descriptor.routes.map(route => descriptor.id + '.' + route.id))])
+  for (const permission of release.permissions) {
+    if (permission.name === 'accounts.connect')
+      requireValue(
+        permission.scope?.providers.every(name => connections.has(name)),
+        'service connection reference'
+      )
+    if (permission.name === 'accounts.request')
+      requireValue(
+        permission.scope?.routes.every(name => routes.has(name)),
+        'service route reference'
+      )
+  }
+}
+
+export function validateTrustMetadata(value) {
+  validateFields(value, 'trust metadata', ['schemaVersion', 'epoch', 'publicKey'])
+  requireValue(value.schemaVersion === 1, 'trust metadata schemaVersion')
+  requireValue(Number.isSafeInteger(value.epoch) && value.epoch > 0, 'trust metadata epoch')
+}
+
 export function validatePackageForRelease(manifest, plugin, release) {
   validatePluginManifest(manifest)
   requireValue(manifest.id === plugin.id && manifest.version === release.version, `manifest identity for ${plugin.id} ${release.version}`)
@@ -191,7 +425,8 @@ export function validatePackageForRelease(manifest, plugin, release) {
 }
 
 export function getPackagePath(plugin, release) {
-  return `packages/${plugin.id}/${release.version}/${release.sha256}.json`
+  const extension = release.format === 'bmplugin/1' ? 'bmplugin' : 'json'
+  return `packages/${plugin.id}/${release.version}/${release.sha256}.${extension}`
 }
 
 export function getAssetPaths(plugin) {

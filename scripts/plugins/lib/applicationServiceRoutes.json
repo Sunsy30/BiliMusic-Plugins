@@ -1,0 +1,86 @@
+{
+  "bilibili.hotsearch": {
+    "label": "B 站热搜",
+    "provider": "bilibili",
+    "kind": "public",
+    "path": "/x/web-interface/search/square",
+    "parameters": {"limit": "10", "platform": "web"},
+    "fields": [
+      "trending.list.keyword", "trending.list.show_name", "trending.list.icon",
+      "trending.list.mark", "trending.list.status", "trending.list.is_hot", "trending.list.is_new"
+    ]
+  },
+  "bilibili.personalized-feed": {
+    "label": "B 站个性化推荐",
+    "provider": "bilibili",
+    "kind": "account",
+    "path": "/x/web-interface/wbi/index/top/feed/rcmd",
+    "signedQuery": true,
+    "parameters": {
+      "version": "1", "feed_version": "V8", "homepage_ver": "1",
+      "ps": "20", "fresh_type": "4"
+    },
+    "pageParameters": ["fresh_idx", "brush"],
+    "fields": [
+      "item.goto", "item.is_ad", "item.bvid", "item.title", "item.pic",
+      "item.duration", "item.pubdate", "item.owner.mid", "item.owner.name", "item.stat.view"
+    ]
+  },
+  "netease.daily-songs": {
+    "label": "网易云音乐每日推荐",
+    "provider": "netease",
+    "kind": "account",
+    "path": "/api/v3/discovery/recommend/songs",
+    "parameters": {"limit": "30", "offset": "0", "total": "true", "n": "1000"},
+    "fields": [
+      "data.dailySongs.id", "data.dailySongs.name", "data.dailySongs.dt", "data.dailySongs.duration",
+      "data.dailySongs.ar.name", "data.dailySongs.artists.name",
+      "data.dailySongs.al.name", "data.dailySongs.al.picUrl",
+      "data.dailySongs.album.name", "data.dailySongs.album.picUrl",
+      "data.recommend.id", "data.recommend.name", "data.recommend.dt", "data.recommend.duration",
+      "data.recommend.ar.name", "data.recommend.artists.name",
+      "data.recommend.al.name", "data.recommend.al.picUrl",
+      "data.recommend.album.name", "data.recommend.album.picUrl",
+      "recommend.id", "recommend.name", "recommend.dt", "recommend.duration",
+      "recommend.ar.name", "recommend.artists.name", "recommend.al.name", "recommend.al.picUrl",
+      "recommend.album.name", "recommend.album.picUrl",
+      "dailySongs.id", "dailySongs.name", "dailySongs.dt", "dailySongs.duration",
+      "dailySongs.ar.name", "dailySongs.artists.name", "dailySongs.al.name", "dailySongs.al.picUrl",
+      "dailySongs.album.name", "dailySongs.album.picUrl"
+    ],
+    "musicRecords": {
+      "lists": ["data.dailySongs", "data.recommend", "recommend", "dailySongs"],
+      "title": ["name"],
+      "artists": ["ar", "artists"],
+      "album": ["al.name", "album.name"],
+      "cover": ["al.picUrl", "album.picUrl"],
+      "durationMs": ["dt", "duration"]
+    }
+  },
+  "netease.legacy-daily": {
+    "label": "网易云音乐旧推荐记录",
+    "provider": "netease",
+    "kind": "local",
+    "command": "recommendation_daily",
+    "selectionKey": "recommendation-source",
+    "identity": {"credential": "source.credentialToken", "accountArg": "sourceId"},
+    "request": ["day"],
+    "response": {
+      "day": ["day"], "fetchedAt": ["fetchedAt"],
+      "songs": {"rows": "songs", "fields": {
+        "id": ["neteaseSongId"], "title": ["title"], "artists": ["artists"],
+        "album": ["album"], "cover": ["coverUrl"], "bvid": ["bvid"],
+        "cid": ["cid"], "matchMode": ["matchMode"], "durationMs": ["durationSeconds", 1000]
+      }}
+    },
+    "musicRecords": {
+      "lists": ["songs"],
+      "title": ["title"],
+      "artists": ["artists"],
+      "album": ["album"],
+      "cover": ["cover"],
+      "durationMs": ["durationMs"],
+      "historical": true
+    }
+  }
+}
