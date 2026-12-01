@@ -1,0 +1,10 @@
+{
+  "name": "bilimusic-plugin-submissions",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "devDependencies": {
+    "acorn": "8.19.0",
+    "parse5": "7.3.0"
+  }
+}

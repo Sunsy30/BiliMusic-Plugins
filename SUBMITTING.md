@@ -2,12 +2,12 @@
 
 ## 安装作者工具
 
-npm 上有相应版本后，运行 `npm install --global @bilimusic/plugin-tools`。SDK 可以用 `npm install @bilimusic/plugin-sdk` 装进自己的项目，CLI 示例已附带 SDK。
+运行 `npm install --global @bilimusic/plugin-tools`。SDK 可以用 `npm install @bilimusic/plugin-sdk` 装进自己的项目，CLI 示例已附带 SDK。
 
-如果 [GitHub Releases](https://github.com/licpp/BiliMusic-Desktop/releases) 提供工具附件，同时下载同版本的 SDK 与 Tools tarball。例如：
+如果 [GitHub Releases](https://github.com/licpp/BiliMusic-Desktop/releases) 提供工具附件，下载对应的 SDK 与 Tools tarball。例如：
 
 ```sh
-npm install --global ./bilimusic-plugin-sdk-1.0.0.tgz ./bilimusic-plugin-tools-1.0.0.tgz
+npm install --global ./bilimusic-plugin-sdk-1.0.0.tgz ./bilimusic-plugin-tools-1.1.0.tgz
 ```
 
 也可以在 BiliMusic 源码中运行 `node /path/to/BiliMusic-Desktop/packages/plugin-tools/cli.mjs`，后接下面的命令和项目路径。
@@ -26,10 +26,14 @@ bilimusic-plugin dev
 
 ## 准备 PR
 
-- 首次投稿添加 `plugins/authors/<作者>.json`，填写 `id`、`name`、`description` 和可选 HTTPS `homepage`。插件 ID 使用 `<作者>.<插件>`。
-- 将 `<版本>.bmplugin` 放进 `plugins/packages/<插件 ID>/`。在同目录的 `plugin.json` 中填写名称、简介、作者、分类、关键词和 `releases`。版本记录使用 `format: "bmplugin/1"`，与内部 `manifest.json` 对齐 `version`、`hostApiVersion`、`minAppVersion`、`platforms`、`permissions`，及已有的 `dependencies`、`minWebView`。另填 `changelog`。更新时递增版本并保留旧包和旧记录。
-- 可选的市场图标和截图放在 `plugins/assets/<插件 ID>/`，使用可分发的 PNG、JPEG 或 WebP，每张最大 3 MiB。主题在 `.bmplugin` 中提供主题描述和资源。
-- 在 PR 写明源码提交 SHA、构建方式、依赖锁文件、包 SHA-256、已验证的平台与权限用途。网络访问须声明具体域名，第三方账号路由需要维护者审核。插件播放使用 B 站来源。
-- 提交前运行 `node scripts/plugins/catalog.mjs validate` 和 `node --test scripts/tests/test_plugin_catalog.mjs`。仓库的校验器同步自 BiliMusic 的 `scripts/plugins` 和公开契约。签名由维护者在独立环境操作。
+- 上传 `.bmplugin` 到 GitHub Release，再执行 `npx @bilimusic/plugin-tools publish . --release-url <资产HTTPS地址>`。工具检查本机测试、两次确定性构建、远端包和现有版本，提交纯 JSON 元数据。使用 `--dry-run` 离线预览。
+- 首次投稿使用 `<作者>.<插件>` ID，并添加 `plugins/authors/<作者>.json`。作者维护者采用 `{name, github?, url?}`。受控组织由维护者配置，投稿 PR 不能修改白名单。
+- `plugins/packages/<插件 ID>/plugin.json` 保存市场资料和版本记录。可填写 GitHub 仓库或其他 HTTPS 源码地址 `repository`、反馈页 `supportUrl` 和插件级 `maintainers`。新增版本的记录附 `releaseUrl`、`sha256` 与 `size`，并与包内清单对齐。更新时追加版本，保留历史记录。
+- 可选的市场图标和截图放在 `plugins/assets/<插件 ID>/`，使用可分发的 PNG、JPEG 或 WebP，每张最大 3 MiB。主题随包提供主题描述和资源。
+- 在 PR 写明源码提交 SHA、构建方式、依赖锁、已验证平台和权限用途。网络访问须声明具体域名，第三方账号路由需要维护者审核。插件播放使用 B 站来源。
+
+CI 在 PR 更新时生成体检报告，展示前后权限差异及归属。首次投稿和权限扩大进入人工审阅。常规版本更新可快速审阅，包结构、摘要、历史、归属与明显违规源码仍须通过检查。
+
+本机校验需先执行 `npm ci --ignore-scripts`。可用 `node scripts/plugins/check-submission.mjs <基线SHA> <投稿SHA>` 预检 Git 变更。签名由维护者在独立环境操作。
 
 [SDK 契约](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/SDK.md) · [包和目录格式](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/PACKAGE.md)

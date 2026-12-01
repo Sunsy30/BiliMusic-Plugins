@@ -180,7 +180,7 @@ test('executable submissions keep historical packages and generate a verifiable 
   await assert.rejects(buildDesktopV4({...config, output: join(root, 'invalid')}), /Plugin package size is out of bounds/)
 })
 
-test('the PR check allows a new executable release and rejects edits to historical declarations', async t => {
+test('the PR check guards trusted metadata and historical packages and allows a community metadata update', async t => {
   const {root, source} = await workspace(t, true)
   const guard = fileURLToPath(new URL('../plugins/check-submission.mjs', import.meta.url))
   const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
@@ -192,17 +192,26 @@ test('the PR check allows a new executable release and rejects edits to historic
     git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', message)
     return git('rev-parse', 'HEAD')
   }
-  const verify = (base, head) => execFileSync(process.execPath, [guard, base, head], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']})
-  const base = commit('legacy')
+  const verify = (base, head) => execFileSync(process.execPath, [guard, base, head], {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+  const base = commit('trusted baseline')
+  const reportFrom = (base, head) => {
+    try {
+      return verify(base, head)
+    } catch (error) {
+      return error.stdout
+    }
+  }
   const daily = join(plugins, 'packages', 'bilimusic.daily')
-  const published = join(daily, 'plugin.json')
-  const info = JSON.parse(await readFile(published))
-  info.releases.unshift({version: '2.0.0', format: 'bmplugin/1'})
-  await writeFile(published, JSON.stringify(info))
-  await writeFile(join(daily, '2.0.0.bmplugin'), 'Guard tests the Git diff; archive validation runs independently')
-  const accepted = commit('executable')
-  assert.doesNotThrow(() => verify(base, accepted))
+  await writeFile(join(daily, '2.0.0.bmplugin'), 'No binary submissions')
+  assert.match(reportFrom(base, commit('binary')), /protected configuration are immutable/)
+  git('reset', '--hard', base)
   await writeFile(join(daily, '1.0.0.json'), '{}')
-  const changed = commit('modified history')
-  assert.throws(() => verify(base, changed), /Keep historical packages byte-for-byte/)
+  assert.match(reportFrom(base, commit('modified history')), /Historical packages/)
+  git('reset', '--hard', base)
+  await writeFile(join(plugins, 'organizations.json'), '{}')
+  assert.match(reportFrom(base, commit('modified organization')), /protected configuration are immutable/)
+  git('reset', '--hard', base)
+  const example = join(plugins, 'authors', 'community.json')
+  await writeFile(example, JSON.stringify({id: 'community', name: 'Community', description: 'Community maintainer'}))
+  assert.match(verify(base, commit('community author')), /classification=new-plugin/)
 })

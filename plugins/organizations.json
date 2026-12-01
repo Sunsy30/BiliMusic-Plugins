@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "organizations": [
+    {
+      "id": "bilimusic",
+      "name": "BiliMusic",
+      "official": true,
+      "authors": [
+        "bilimusic",
+        "bilimusic-examples"
+      ]
+    }
+  ]
+}

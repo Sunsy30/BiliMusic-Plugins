@@ -9,6 +9,8 @@
     "主题",
     "橙色"
   ],
+  "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic-examples.lantern",
+  "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
   "releases": [
     {
       "version": "1.0.0",

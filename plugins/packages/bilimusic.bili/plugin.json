@@ -9,6 +9,8 @@
     "哔哩哔哩",
     "热搜"
   ],
+  "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic.bili",
+  "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
   "releases": [
     {
       "version": "1.0.0",

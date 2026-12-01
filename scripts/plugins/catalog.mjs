@@ -4,7 +4,8 @@ import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {isDeepStrictEqual, parseArgs} from 'node:util'
 import {assetLimit, catalogLimit, executablePackageLimit, getAssetPaths, getPackagePath, packageLimit, trustLimit, validateAuthor, validateCatalog, validateCatalogV2, validateCatalogV3, validatePackageForRelease, validatePluginEntry, validateServiceReferences, validateTrustMetadata} from './schema.mjs'
-import {desktopSnapshotLifetime, validateCatalogV4, validateDesktopTrust} from './schema.mjs'
+import {desktopSnapshotLifetime, resolveOrganization, validateCatalogV4, validateDesktopTrust, validateIndexOrganization, validateOrganizations, validateOwnership} from './schema.mjs'
+import {downloadReleaseAsset, validateReleaseUrl} from './lib/release-asset.mjs'
 
 const registryRoot = fileURLToPath(new URL('../../plugins/', import.meta.url))
 const maxPayload = Math.floor((catalogLimit * 3) / 4) - 128
@@ -52,21 +53,76 @@ function validateImage(path, bytes) {
   }
 }
 
+export {compareVersions, validateAuthor, validatePluginEntry} from './schema.mjs'
+
+export async function readSourceAuthors(source) {
+  const organizations = await readJson(join(source, 'organizations.json'), packageLimit).then(validateOrganizations, error => {
+    if (error.cause?.code === 'ENOENT') return new Map()
+    throw error
+  })
+  const authorsPath = await getRegistryFolder(source, 'authors')
+  return Promise.all(
+    (await readdir(authorsPath)).sort().map(async name => {
+      const author = await readJson(join(authorsPath, name), packageLimit)
+      validateAuthor(author, true)
+      if (name !== `${author.id}.json`) throw new Error(`Author ID must match its filename: ${name}`)
+      const {organization, ...metadata} = author
+      const affiliation = resolveOrganization(author, organizations)
+      return affiliation ? {...metadata, organization: affiliation} : metadata
+    })
+  )
+}
+
+function websiteIndex(catalog, authors, plugins, releaseUrls = new Map()) {
+  const attribution = new Map(authors.map(author => [author.id, author]))
+  return {
+    ...catalog,
+    authors: catalog.authors.map(author => {
+      const {organization, maintainers} = attribution.get(author.id) ?? {}
+      return {...author, ...(organization && {organization}), ...(maintainers && {maintainers})}
+    }),
+    plugins: catalog.plugins.map(plugin => {
+      const {repository, supportUrl, maintainers = attribution.get(plugin.author)?.maintainers} = plugins.get(plugin.id) ?? {}
+      const organization = attribution.get(plugin.author)?.organization
+      const releases = plugin.releases.map(release => {
+        const releaseUrl = releaseUrls.get(`${plugin.id}/${release.version}`)
+        return releaseUrl ? {...release, releaseUrl} : release
+      })
+      return {...plugin, ...(organization && {organization}), ...(maintainers && {maintainers}), ...(repository && {repository}), ...(supportUrl && {supportUrl}), releases}
+    })
+  }
+}
+
+function indexProjection(index) {
+  const organizations = new Map()
+  const authors = index.authors.map(({organization, maintainers, ...author}) => {
+    if (organization !== undefined) validateIndexOrganization(organization)
+    validateOwnership({maintainers})
+    organizations.set(author.id, organization)
+    return author
+  })
+  const plugins = index.plugins.map(({organization, maintainers, repository, supportUrl, releases, ...plugin}) => {
+    if (!isDeepStrictEqual(organization, organizations.get(plugin.author))) throw new Error('V4 website index differs from author organization')
+    validateOwnership({maintainers, repository, supportUrl})
+    return {
+      ...plugin,
+      releases: releases.map(({releaseUrl, ...release}) => {
+        if (releaseUrl !== undefined) validateReleaseUrl(releaseUrl)
+        return release
+      })
+    }
+  })
+  return {...index, authors, plugins}
+}
+
 async function readRegistry(source, revision, expiresAt, desktopOnly = false) {
   const registry = await readJson(join(source, 'registry.json'), packageLimit)
   if (registry?.schemaVersion !== 1 || Object.keys(registry).some(field => !['schemaVersion', 'revoked', 'serviceDescriptors'].includes(field))) {
     throw new Error('Invalid source registry')
   }
-  const authorsPath = await getRegistryFolder(source, 'authors')
-  const authors = await Promise.all(
-    (await readdir(authorsPath)).sort().map(async name => {
-      const author = await readJson(join(authorsPath, name), packageLimit)
-      validateAuthor(author)
-      if (name !== `${author.id}.json`) throw new Error(`Author ID must match its filename: ${name}`)
-      return author
-    })
-  )
-
+  const authors = await readSourceAuthors(source)
+  const ownership = new Map()
+  const releaseUrls = new Map()
   const content = new Map()
   const declarations = new Set()
   const pluginsPath = await getRegistryFolder(source, 'packages')
@@ -85,9 +141,11 @@ async function readRegistry(source, revision, expiresAt, desktopOnly = false) {
       const releases = await Promise.all(
         included.map(async release => {
           if (release.format === 'bmplugin/1') {
-            const bytes = await readFileBounded(join(pluginPath, `${release.version}.bmplugin`), executablePackageLimit)
+            const {releaseUrl, ...wireRelease} = release
+            const bytes = releaseUrl ? await downloadReleaseAsset(release) : await readFileBounded(join(pluginPath, `${release.version}.bmplugin`), executablePackageLimit)
+            if (releaseUrl) releaseUrls.set(`${metadata.id}/${release.version}`, releaseUrl)
             await verifyExecutableManifest(bytes, metadata, release)
-            const published = {...release, sha256: sha256(bytes), size: bytes.length}
+            const published = {...wireRelease, sha256: sha256(bytes), size: bytes.length}
             content.set(getPackagePath(metadata, published), bytes)
             return published
           }
@@ -110,7 +168,9 @@ async function readRegistry(source, revision, expiresAt, desktopOnly = false) {
           })
         )
       }
-      return {...metadata, releases}
+      const {repository, supportUrl, maintainers, ...entry} = metadata
+      ownership.set(metadata.id, {repository, supportUrl, maintainers})
+      return {...entry, releases}
     })
   )
 
@@ -119,13 +179,13 @@ async function readRegistry(source, revision, expiresAt, desktopOnly = false) {
     signingEpoch: 0,
     revision,
     expiresAt,
-    authors,
+    authors: authors.map(({organization, maintainers, ...author}) => author),
     plugins: plugins.filter(Boolean).map(plugin => ({...plugin, releases: plugin.releases.map(release => ({format: 'declaration/1', hostApiVersion: 1, ...release}))})),
     revoked: (registry.revoked ?? []).filter(entry => !declarations.has(`${entry?.id}/${entry?.version}`)),
     serviceDescriptors: registry.serviceDescriptors ?? []
   }
   validateCatalogV3(desktop)
-  if (desktopOnly) return {desktop, content}
+  if (desktopOnly) return {desktop, content, authors, ownership, releaseUrls}
   const catalog = legacyProjection(desktop)
   validateCatalog(catalog)
   return {catalog, desktop, content}
@@ -154,9 +214,10 @@ function executableProjection(catalog) {
   return {...catalog, plugins, revoked: catalog.revoked.filter(entry => versions.has(`${entry.id}/${entry.version}`))}
 }
 
-async function verifyExecutableManifest(bytes, plugin, release) {
+export async function verifyExecutableManifest(bytes, plugin, release) {
   const {readPluginArchive} = await import('./lib/archive.mjs')
-  const {manifest} = readPluginArchive(bytes)
+  const archive = readPluginArchive(bytes)
+  const {manifest} = archive
   if (
     manifest.id !== plugin.id ||
     ['format', 'hostApiVersion', 'version', 'minAppVersion', 'platforms', 'minWebView'].some(key => !isDeepStrictEqual(manifest[key], release[key])) ||
@@ -165,6 +226,7 @@ async function verifyExecutableManifest(bytes, plugin, release) {
   ) {
     throw new Error(`Executable manifest differs from publication: ${plugin.id} ${release.version}`)
   }
+  return archive
 }
 
 async function loadKey(path, kind) {
@@ -575,17 +637,19 @@ async function verifyDesktopV4(reader, root, now, allowExpired = false, retained
   const signed = await reader('catalog-v4.json', catalogLimit)
   const payload = verifyEnvelope(signed, mandate.key, maxPayload, 'v4 catalog')
   const catalog = checkDesktopCatalog(JSON.parse(payload), mandate.trust, now, allowExpired)
-  const index = await reader('index-v4.json', maxPayload)
-  if (!index.equals(payload)) throw new Error('V4 website index differs from signed catalog')
+  const indexBytes = await reader('index-v4.json', maxPayload)
+  const index = JSON.parse(indexBytes)
+  if (!isDeepStrictEqual(indexProjection(index), catalog)) throw new Error('V4 website index differs from signed catalog')
   await verifyCatalogFiles(reader, catalog, retained)
   retained?.set('trust-desktop.json', trust)
-  return {...mandate, catalog, catalogDigest: sha256(payload)}
+  return {...mandate, catalog, index, catalogDigest: sha256(payload), indexDigest: sha256(indexBytes)}
 }
 
-function writeDesktopV4(target, content, catalog, signer, root) {
-  const index = jsonBytes(catalog)
-  if (index.length > maxPayload) throw new Error('The V4 plugin catalog exceeds its size limit')
-  content.set('catalog-v4.json', signEnvelope(index, signer, catalogLimit))
+function writeDesktopV4(target, content, catalog, signer, root, website = catalog) {
+  const payload = jsonBytes(catalog)
+  const index = jsonBytes(website)
+  if (payload.length > maxPayload || index.length > maxPayload) throw new Error('The V4 plugin catalog or website index exceeds its size limit')
+  content.set('catalog-v4.json', signEnvelope(payload, signer, catalogLimit))
   content.set('index-v4.json', index)
   return writeCatalog(target, content, root, {desktopV4: true})
 }
@@ -650,10 +714,10 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
   }
   validateNewServiceReferences(catalog, floor)
   registry.content.set('trust-desktop.json', trustBytes)
-  return writeDesktopV4(target, registry.content, catalog, signer, root)
+  return writeDesktopV4(target, registry.content, catalog, signer, root, websiteIndex(catalog, registry.authors, registry.ownership, registry.releaseUrls))
 }
 
-export async function renewDesktopV4({previous, output, privateKey, recoveryPublicKey, snapshotDays = 90}) {
+export async function renewDesktopV4({previous, output, privateKey, recoveryPublicKey, extendLifetime = false, revoke, metadataSource}) {
   if (!previous || !output || !privateKey || !recoveryPublicKey) {
     throw new Error('Renew V4 requires the active publication, a new output path and signing keys')
   }
@@ -663,13 +727,21 @@ export async function renewDesktopV4({previous, output, privateKey, recoveryPubl
   const authority = await verifyDesktopV4(directoryReader(previous), root, now, true, content)
   const active = authority.catalog
   if (!sameKey(createPublicKey(signer), authority.key)) throw new Error('V4 signer does not match desktop trust')
-  const lifetime = renewalLifetime(snapshotDays)
-  const window = (snapshotDays === 14 ? 7 : 30) * day
+  const window = 30 * day
   const remaining = active.expiresAt - now
-  if (remaining > window || (remaining > day && now - active.issuedAt < 7 * day)) return null
-  const expiresAt = Math.min(now + lifetime, authority.trust.expiresAt)
-  if (expiresAt <= Math.max(now + window, active.expiresAt)) {
-    throw new Error('Desktop signing mandate cannot extend the current catalog. Rotate the signing key.')
+  // Permit a manual cutover from the transitional 14-day policy before the normal cadence.
+  const previousLifetime = active.expiresAt - active.issuedAt
+  const isCutover = extendLifetime && previousLifetime > 13 * day && previousLifetime <= 14 * day
+  const revoked = [...active.revoked]
+  if (revoke) {
+    if (!active.plugins.some(plugin => plugin.id === revoke.id && plugin.releases.some(release => release.version === revoke.version))) throw new Error('Unknown release to revoke')
+    if (revoked.some(item => isDeepStrictEqual(item, revoke))) return null
+    revoked.push(revoke)
+  }
+  if (!revoke && !metadataSource && (remaining > window || (remaining > day && now - active.issuedAt < 7 * day && !isCutover))) return null
+  const expiresAt = now + desktopSnapshotLifetime
+  if (expiresAt > authority.trust.expiresAt) {
+    throw new Error('Desktop signing mandate cannot authorize a full 90-day catalog. Renew the mandate or rotate the signing key.')
   }
   const target = resolve(output)
   await lstat(target).then(
@@ -683,6 +755,7 @@ export async function renewDesktopV4({previous, output, privateKey, recoveryPubl
   const renewed = checkDesktopCatalog(
     {
       ...active,
+      revoked,
       revision: active.revision + 1,
       issuedAt: now,
       expiresAt
@@ -691,12 +764,20 @@ export async function renewDesktopV4({previous, output, privateKey, recoveryPubl
     now,
     false
   )
-  return writeDesktopV4(target, content, renewed, signer, root)
-}
-
-export function renewalLifetime(days) {
-  if (days !== 14 && days !== 90) throw new Error('Snapshot lifetime must be 14 or 90 days')
-  return Math.min(days * day, desktopSnapshotLifetime)
+  let index = {...authority.index, revoked, revision: renewed.revision, issuedAt: now, expiresAt}
+  if (metadataSource) {
+    const authors = await readSourceAuthors(metadataSource)
+    const plugins = new Map()
+    const releaseUrls = new Map(authority.index.plugins.flatMap(plugin => plugin.releases.filter(release => release.releaseUrl).map(release => [`${plugin.id}/${release.version}`, release.releaseUrl])))
+    for (const {id, author} of active.plugins) {
+      const metadata = await readJson(join(metadataSource, 'packages', id, 'plugin.json'), packageLimit)
+      validatePluginEntry(metadata, false, 'source')
+      if (metadata.id !== id || metadata.author !== author || !authors.some(entry => entry.id === author)) throw new Error(`Metadata source differs from signed ownership: ${id}`)
+      plugins.set(id, metadata)
+    }
+    index = websiteIndex(renewed, authors, plugins, releaseUrls)
+  }
+  return writeDesktopV4(target, content, renewed, signer, root, index)
 }
 
 export async function verifyDesktopV4Snapshot({directory, url, recoveryPublicKey, desktopPublicKey, now = secondsNow(), allowExpired = false, allowLoopback = false}) {
@@ -704,7 +785,7 @@ export async function verifyDesktopV4Snapshot({directory, url, recoveryPublicKey
     throw new Error('Verify V4 requires a desktop recovery public key and one directory or URL')
   }
   const reader = directory ? directoryReader(directory) : remoteReader(url, allowLoopback)
-  const {catalog, digest, catalogDigest} = await verifyDesktopV4(reader, await loadKey(recoveryPublicKey, 'public'), now, allowExpired)
+  const {catalog, digest, catalogDigest, indexDigest} = await verifyDesktopV4(reader, await loadKey(recoveryPublicKey, 'public'), now, allowExpired)
   if (desktopPublicKey) {
     const key = await loadKey(desktopPublicKey, 'public')
     const compatibility = await verifyCatalogV3Distribution(reader, {epoch: 0, publicKey: key}, now)
@@ -720,7 +801,7 @@ export async function verifyDesktopV4Snapshot({directory, url, recoveryPublicKey
       }
     }
   }
-  return {catalog, catalogDigest, trustDigest: digest}
+  return {catalog, catalogDigest, indexDigest, trustDigest: digest}
 }
 
 export async function verifyDesktopV4Distribution(options) {
@@ -757,7 +838,6 @@ async function main([command, ...args]) {
       'verify-v3': {type: 'boolean'},
       'desktop-only': {type: 'boolean'},
       'not-before': {type: 'string'},
-      'snapshot-days': {type: 'string'},
       'predecessor-v3': {type: 'string'},
       'desktop-public-key': {type: 'string'},
       trust: {type: 'string'},
@@ -857,8 +937,7 @@ async function main([command, ...args]) {
         previous: values.previous,
         output: values.output,
         privateKey: values['private-key'],
-        recoveryPublicKey: values['recovery-public-key'],
-        snapshotDays: values['snapshot-days'] === undefined ? 90 : Number(values['snapshot-days'])
+        recoveryPublicKey: values['recovery-public-key']
       })
       if (!catalog) {
         console.log('Desktop catalog is current. No candidate was written.')

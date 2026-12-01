@@ -9,6 +9,8 @@
     "推荐",
     "日推"
   ],
+  "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic.daily",
+  "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
   "releases": [
     {
       "version": "1.0.0",

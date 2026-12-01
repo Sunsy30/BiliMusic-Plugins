@@ -2,26 +2,107 @@ name: plugin-registry-validation
 on:
   workflow_dispatch:
   push:
-    paths: ['plugins/**', 'scripts/**', '.github/workflows/plugin-validation.yml']
-  pull_request:
-    paths: ['plugins/**', 'scripts/**', '.github/workflows/plugin-validation.yml']
-permissions:
-  contents: read
+    paths: ['plugins/**', 'scripts/**', 'package*.json', '.github/workflows/plugin-validation.yml']
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
 jobs:
   validate:
+    if: github.event_name != 'pull_request_target'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/plugins/catalog.mjs validate
+      - run: node --test scripts/tests/*.mjs
+
+  scan-submission:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    concurrency:
+      group: plugin-submission-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      # Use the base branch scanner and dependency lock exclusively. The proposed
+      # commit is read as Git data, and plugins are never executed by this workflow.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node scripts/plugins/catalog.mjs validate
-      - if: github.event_name == 'pull_request'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - id: scan
+        continue-on-error: true
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.sha }}
-        run: node scripts/plugins/check-submission.mjs "$BASE" "$HEAD"
-      - run: node --test scripts/tests/test_plugin_catalog.mjs
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
+          flags=()
+          if [[ "$ASSOCIATION" == OWNER ]]; then flags+=(--allow-organization-updates); fi
+          node scripts/plugins/check-submission.mjs "$BASE" "$HEAD" --report "$RUNNER_TEMP/plugin-submission.md" "${flags[@]}" >> "$GITHUB_OUTPUT"
+      - name: Update the PR scan report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ steps.scan.outcome }}
+          CLASSIFICATION: ${{ steps.scan.outputs.classification }}
+        run: |
+          current=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          if [[ "$current" != "$HEAD" ]]; then exit 0; fi
+          report="$RUNNER_TEMP/plugin-submission.md"
+          if [[ ! -s "$report" ]]; then
+            printf '%s\n' '<!-- bilimusic-submission-scan -->' '## 插件投稿体检' '扫描未完成。请检查工作流日志并重试。' > "$report"
+          fi
+          python3 - "$report" <<'PY'
+          import pathlib
+          import sys
+          path = pathlib.Path(sys.argv[1])
+          report = path.read_text()
+          if len(report) > 58000:
+              path.write_text(report[:58000].rsplit('\n', 1)[0] + '\n\n报告已截断。\n')
+          PY
+          api="repos/$GITHUB_REPOSITORY/issues/$PR"
+          comment=$(gh api --paginate "$api/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- bilimusic-submission-scan -->"))) | .id' | head -n 1)
+          if [[ -n "$comment" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment" -F "body=@$report" --silent
+          else
+            gh api --method POST "$api/comments" -F "body=@$report" --silent
+          fi
+          labels=$(gh api --paginate "$api/labels" --jq '.[].name')
+          for label in new-plugin permission-escalation routine-update; do
+            if [[ "$RESULT" == success && "$label" == "$CLASSIFICATION" ]]; then
+              gh api --method POST "$api/labels" -f "labels[]=$label" --silent
+            elif grep -Fxq "$label" <<< "$labels"; then
+              gh api --method DELETE "$api/labels/$label" --silent
+            fi
+          done
+          state=failure
+          if [[ "$RESULT" == success ]]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f "state=$state" \
+            -f 'context=plugins/submission-scan' -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          [[ "$state" == success ]]

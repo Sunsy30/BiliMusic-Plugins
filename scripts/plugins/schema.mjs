@@ -1,3 +1,4 @@
+import {validateReleaseUrl} from './lib/release-asset.mjs'
 import applicationRoutes from './lib/applicationServiceRoutes.json' with {type: 'json'}
 import {PLUGIN_PLATFORMS} from './lib/contract.mjs'
 import {validMinimumWebView} from './lib/webview.mjs'
@@ -92,8 +93,63 @@ export function contributionPermissions(contribution) {
   return contribution.kind === 'recommendation' ? ['recommendation-account'] : []
 }
 
-export function validateAuthor(value) {
-  validateFields(value, 'author', ['id', 'name', 'description'], ['homepage'])
+function validateHttps(value, field) {
+  validateText(value, field, 400)
+  requireValue(httpsLocation(value) && !new URL(value).port, field)
+}
+
+function validateMaintainers(value) {
+  validateList(
+    value,
+    'maintainers',
+    20,
+    person => {
+      validateFields(person, 'maintainer', ['name'], ['github', 'url'])
+      validateText(person.name, 'maintainer name', 120)
+      requireValue(!/@|(?:^|\D)\d{5,}(?:\D|$)|\bQQ\b/iu.test(person.name), 'maintainer contact')
+      if (person.github !== undefined) validatePattern(person.github, /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/iu, 'maintainer GitHub account')
+      if (person.url !== undefined) validateHttps(person.url, 'maintainer URL')
+    },
+    1
+  )
+}
+
+export function validateOrganizations(value) {
+  validateFields(value, 'organizations', ['schemaVersion', 'organizations'])
+  requireValue(value.schemaVersion === 1, 'organizations schemaVersion')
+  const authors = new Set()
+  validateList(value.organizations, 'organizations', 100, organization => {
+    validateFields(organization, 'organization', ['id', 'name', 'official', 'authors'])
+    validatePattern(organization.id, publisherPattern, 'organization ID')
+    validateText(organization.name, 'organization name', 120)
+    requireValue(typeof organization.official === 'boolean', 'official organization flag')
+    validateList(
+      organization.authors,
+      'organization authors',
+      2000,
+      author => {
+        validatePattern(author, publisherPattern, 'organization author ID')
+        requireValue(!authors.has(author), 'duplicate organization author')
+        authors.add(author)
+      },
+      1
+    )
+  })
+  requireValue(new Set(value.organizations.map(org => org.id)).size === value.organizations.length, 'duplicate organization ID')
+  return new Map(value.organizations.map(org => [org.id, org]))
+}
+
+export function resolveOrganization(author, organizations) {
+  if (author.organization === undefined) return undefined
+  const organization = organizations.get(author.organization)
+  requireValue(organization?.authors.includes(author.id), 'organization author authorization')
+  const {id, name, official} = organization
+  return {id, name, official}
+}
+
+export function validateAuthor(value, source = false) {
+  // Array iteration in the wire validators must always use the strict form.
+  validateFields(value, 'author', ['id', 'name', 'description'], source === true ? ['homepage', 'organization', 'maintainers'] : ['homepage'])
   validatePattern(value.id, publisherPattern, 'author id')
   validateText(value.name, 'author name', 120)
   validateText(value.description, 'author description', 600)
@@ -103,8 +159,24 @@ export function validateAuthor(value) {
     const homepage = new URL(value.homepage)
     requireValue(homepage.protocol === 'https:' && !homepage.username && !homepage.password, 'author homepage')
   }
+  if (value.organization !== undefined) validatePattern(value.organization, publisherPattern, 'organization ID')
+  if (value.maintainers !== undefined) validateMaintainers(value.maintainers)
 }
 
+export function validateOwnership(value) {
+  validateFields(value, 'plugin ownership', [], ['repository', 'supportUrl', 'maintainers'])
+  if (value.repository !== undefined) validateHttps(value.repository, 'source repository')
+  if (value.supportUrl !== undefined) validateHttps(value.supportUrl, 'support URL')
+  if (value.maintainers !== undefined) validateMaintainers(value.maintainers)
+}
+
+export function validateIndexOrganization(value) {
+  const {id, name, official} = value ?? {}
+  validateFields(value, 'index organization', ['id', 'name', 'official'])
+  validatePattern(id, publisherPattern, 'organization ID')
+  validateText(name, 'organization name', 120)
+  requireValue(typeof official === 'boolean', 'official organization flag')
+}
 function validateAssetPath(value, pluginId) {
   validateText(value, 'asset path', 240)
   const prefix = `assets/${pluginId}/`
@@ -112,11 +184,14 @@ function validateAssetPath(value, pluginId) {
   validatePattern(value.slice(prefix.length), /^[a-z0-9][a-z0-9-]{0,63}\.(?:png|jpe?g|webp)$/, 'asset file name')
 }
 
-function validateRelease(value, published, executable = false) {
+function validateRelease(value, published, executable = false, source = false) {
   const fields = ['version', 'minAppVersion', 'platforms', 'permissions', 'changelog']
   if (executable) fields.push('format', 'hostApiVersion')
-  if (published) fields.push('sha256', 'size')
+  const hosted = source && executable && Object.hasOwn(value, 'releaseUrl')
+  if (published || hosted) fields.push('sha256', 'size')
+  if (hosted) fields.push('releaseUrl')
   validateFields(value, 'release', fields, executable ? ['dependencies', 'minWebView'] : [])
+  if (hosted) validateReleaseUrl(value.releaseUrl)
   validateVersion(value.version)
   validateVersion(value.minAppVersion, 'minAppVersion')
   validateList(
@@ -155,14 +230,17 @@ function validateRelease(value, published, executable = false) {
     })
   }
   validateList(value.changelog, 'release changelog', 20, entry => validateText(entry, 'changelog entry', 300), 1)
-  if (published) {
+  if (published || hosted) {
     validatePattern(value.sha256, /^[0-9a-f]{64}$/, 'release sha256')
     requireValue(Number.isSafeInteger(value.size) && value.size > 0 && value.size <= (executable ? executablePackageLimit : packageLimit), 'release size')
   }
 }
 
 export function validatePluginEntry(value, published = false, format = 'legacy') {
-  validateFields(value, 'plugin entry', ['id', 'name', 'description', 'author', 'category', 'keywords', 'releases'], ['icon', 'screenshots'])
+  const source = format === 'source'
+  const {repository, supportUrl, maintainers, ...wire} = value ?? {}
+  if (source) validateOwnership({repository, supportUrl, maintainers})
+  validateFields(source ? wire : value, 'plugin entry', ['id', 'name', 'description', 'author', 'category', 'keywords', 'releases'], ['icon', 'screenshots'])
   validatePattern(value.id, pluginPattern, 'plugin id')
   validatePattern(value.author, publisherPattern, 'author id')
   requireValue(value.id.split('.')[0] === value.author, 'plugin publisher namespace')
@@ -178,7 +256,7 @@ export function validatePluginEntry(value, published = false, format = 'legacy')
     100,
     entry => {
       if (format !== 'legacy' && entry.format === 'bmplugin/1') {
-        validateRelease(entry, published, true)
+        validateRelease(entry, published, true, source)
       } else if (format === 'v3') {
         const {format, hostApiVersion, ...legacy} = entry
         requireValue(format === 'declaration/1' && hostApiVersion === 1, 'legacy format in v3 catalogue')
