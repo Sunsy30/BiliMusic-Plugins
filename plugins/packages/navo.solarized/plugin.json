@@ -1,0 +1,39 @@
+{
+  "name": "Solarized 日光",
+  "description": "Solarized 日光配色：暖米纸底与深青蓝夜色。配色基于 Ethan Schoonover 的 Solarized（MIT），经 NaivG/bilimusic 主题移植。",
+  "category": "theme",
+  "keywords": [
+    "主题",
+    "配色",
+    "Solarized",
+    "theme"
+  ],
+  "id": "navo.solarized",
+  "author": "navo",
+  "repository": "https://github.com/navostone/bilimusic-themes",
+  "supportUrl": "https://github.com/navostone/bilimusic-themes",
+  "releases": [
+    {
+      "version": "1.0.1",
+      "format": "bmplugin/1",
+      "hostApiVersion": 1,
+      "minAppVersion": "0.5.0",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [],
+      "changelog": [
+        "1.0.1：首个版本。"
+      ],
+      "releaseUrl": "https://github.com/navostone/bilimusic-themes/releases/download/v1.0.1/navo.solarized-1.0.1.bmplugin",
+      "sha256": "6f3edc69aea15305bbdfbb5b5332437fe91061984c691e9fa14fab77f99740cb",
+      "size": 1800
+    }
+  ]
+}
