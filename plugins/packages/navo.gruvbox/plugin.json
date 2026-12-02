@@ -1,0 +1,40 @@
+{
+  "name": "Gruvbox 复古暖",
+  "description": "复古暖色：米黄底配砖橙，深色为暖褐夜色。配色基于 Pavel Pertsev 的 Gruvbox（MIT），经 NaivG/bilimusic 主题移植。",
+  "category": "theme",
+  "keywords": [
+    "主题",
+    "配色",
+    "Gruvbox",
+    "暖色",
+    "theme"
+  ],
+  "id": "navo.gruvbox",
+  "author": "navo",
+  "repository": "https://github.com/navostone/bilimusic-themes",
+  "supportUrl": "https://github.com/navostone/bilimusic-themes",
+  "releases": [
+    {
+      "version": "1.0.1",
+      "format": "bmplugin/1",
+      "hostApiVersion": 1,
+      "minAppVersion": "0.5.0",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "permissions": [],
+      "changelog": [
+        "1.0.1：首个版本。"
+      ],
+      "releaseUrl": "https://github.com/navostone/bilimusic-themes/releases/download/v1.0.1/navo.gruvbox-1.0.1.bmplugin",
+      "sha256": "fc81ac4807f8dc882e090c15282dd8d6f29c88f851f573c63f73ebc10407e4c2",
+      "size": 1779
+    }
+  ]
+}
