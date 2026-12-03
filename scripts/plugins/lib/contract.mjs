@@ -336,6 +336,7 @@ const contributions = object({}, {
   settings: array(object({...titled, type: one('boolean', 'number', 'string', 'enum'), default: json}, {description: text(1_024), min: number(-1e12, 1e12), max: number(-1e12, 1e12), maxLength: integer(1, 16_384), options: array(text(256), 200, 1)}), 200),
   providers: array(object({...titled, title: value => text(160)(value) && /\P{White_Space}/u.test(value), contract: boundName, version: integer(1, 65535)}), 50, 1),
   configuration: object({settingsVersion: integer(1, 0xffff_ffff), fields: array(settingField, 200, 1)}),
+  iconThemes: array(object({...titled, entry: value => isPackagePath(value) && /^(?:themes|icons)\//.test(value) && value.endsWith('.json')}), 25),
   themes: array(object({...titled, entry: value => resource(value) && value.endsWith('.json')}), 25),
   activationEvents: array(activation, 4)
 })
@@ -366,7 +367,7 @@ export function validateManifest(manifest) {
       || manifest.dependencies.some(item => item.id === manifest.id || item.platforms?.some(platform => !platforms.includes(platform))))) {
     throw new PluginError('invalid_argument', 'Invalid plugin dependencies', {field: 'dependencies'})
   }
-  const sections = [contributes.commands, contributes.views, contributes.slots, contributes.settings, contributes.themes, contributes.providers]
+  const sections = [contributes.commands, contributes.views, contributes.slots, contributes.settings, contributes.themes, contributes.providers, contributes.iconThemes]
   if (sections.some(section => section && !unique(section.map(item => item.id)))) throw new PluginError('invalid_argument', 'Duplicate contribution ID', {field: 'contributes'})
   const commands = new Set(contributes.commands?.map(item => item.id))
   if (contributes.slots?.some(slot => ((slot.placement === 'explore.cards') !== (slot.template === 'card')) || (slot.command && !commands.has(slot.command)) || (slot.tabLabel !== undefined && slot.template !== 'rankedList'))) {
@@ -405,6 +406,7 @@ export function manifestResources(manifest) {
     entry,
     ...((contributes.commands || []).map(item => item.icon)),
     ...((contributes.views || []).map(item => item.entry)),
-    ...((contributes.themes || []).map(item => item.entry))
+    ...((contributes.themes || []).map(item => item.entry)),
+    ...((contributes.iconThemes || []).map(item => item.entry))
   ].filter(Boolean))]
 }

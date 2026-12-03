@@ -47,3 +47,61 @@ export function validThemeAsset(kind, bytes) {
   return bytes.length >= 45 && pngHeader.every((byte, index) => bytes[index] === byte) &&
     [uint32(bytes, 16), uint32(bytes, 20)].every(size => size > 0 && size <= dimension)
 }
+
+export const ICON_THEME_LIMIT = 256 * 1024
+
+const iconOptions = ['viewBox', 'mode', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin']
+const slotName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+const validSlot = name => name.length <= 64 && !/\s/.test(name) && slotName.test(name)
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
+const pathData = value => typeof value === 'string' && value.length <= 8192 && /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/.test(value)
+const finite = value => typeof value === 'number' && Number.isFinite(value)
+const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
+const exponent = /^[+-]?\d+$/
+function validViewBoxNumber(value) {
+  const parts = value.split(/[eE]/)
+  return parts.length <= 2 && decimal.test(parts[0]) &&
+    (parts.length === 1 || exponent.test(parts[1])) && Number.isFinite(Number(value))
+}
+const viewBox = value => {
+  if (typeof value !== 'string') return false
+  const groups = value.split(',').map(group => group.trim())
+  if (groups.some(group => !group)) return false
+  const parts = groups.flatMap(group => group.split(/\s+/))
+  if (parts.length !== 4 || !parts.every(validViewBoxNumber)) return false
+  return Number(parts[2]) > 0 && Number(parts[3]) > 0
+}
+const iconOption = (key, value) => {
+  switch (key) {
+    case 'viewBox': return viewBox(value)
+    case 'mode': return value === 'fill' || value === 'stroke'
+    case 'strokeWidth': return finite(value) && value > 0
+    case 'strokeLinecap': return ['butt', 'round', 'square'].includes(value)
+    case 'strokeLinejoin': return ['miter', 'round', 'bevel'].includes(value)
+    default: return false
+  }
+}
+const iconPath = value => pathData(value) || (
+  map(value, ['d', 'fillRule', 'opacity'], () => true) && pathData(value.d) &&
+  (!hasOwn(value, 'fillRule') || ['nonzero', 'evenodd'].includes(value.fillRule)) &&
+  (!hasOwn(value, 'opacity') || (finite(value.opacity) && value.opacity >= 0 && value.opacity <= 1))
+)
+const iconPaths = value => Array.isArray(value) && value.length > 0 && value.length <= 16 && Array.from(value).every(iconPath)
+const iconShape = icon => iconPaths(icon) || (
+  map(icon, [...iconOptions, 'paths', 'filled'], () => true) &&
+  iconPaths(icon.paths) &&
+  Object.entries(icon).every(([key, value]) => key === 'paths' || (key === 'filled' ? iconPaths(value) : iconOption(key, value)))
+)
+
+export function validateIconThemeDocument(document, byteLength) {
+  if (!map(document, ['format', 'defaults', 'icons'], () => true) ||
+      document.format !== 'vector-v1' ||
+      (hasOwn(document, 'defaults') && (!map(document.defaults, iconOptions, () => true) ||
+        !Object.entries(document.defaults).every(([key, value]) => iconOption(key, value)))) ||
+      document.icons === null || typeof document.icons !== 'object' || Array.isArray(document.icons) ||
+      !Object.entries(document.icons).every(([key, value]) => validSlot(key) && iconShape(value)) ||
+      (byteLength ?? new TextEncoder().encode(JSON.stringify(document)).length) > ICON_THEME_LIMIT) {
+    throw new PluginError('invalid_argument', 'Invalid plugin icon theme document')
+  }
+  return document
+}

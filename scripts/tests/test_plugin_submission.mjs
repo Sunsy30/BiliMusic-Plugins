@@ -265,3 +265,24 @@ test('isolated smoke loads clean modules and blocks loops and forbidden runtime 
   assert.match(outcomes[0].reason, /1500 ms/)
   for (const outcome of outcomes.slice(1)) assert.match(outcome.reason, /Unavailable host/)
 })
+
+test('a zero-permission vector icon theme qualifies for L0 and invalid paths fail archive validation', async t => {
+  const path = 'icons/demo.json'
+  const make = (d, files = []) => release(version, [], {
+    manifest: {entry: null, contributes: {iconThemes: [{id: 'demo', title: 'Icons', entry: path}]}},
+    files: [[path, Buffer.from(json({format: 'vector-v1', icons: {play: [d]}}))], ...files]
+  })
+  const data = await fixture(t)
+  const first = make('M0 0 L10 5 L0 10Z', [['icons/LICENSE.txt', Buffer.from('License')]])
+  await data.setPlugin([first.metadata], {category: 'theme'})
+  const result = await data.scan(first)
+  assert.equal(result.risk_level, 'L0')
+  assert.equal(result.auto_merge_eligible, true)
+  assert.throws(() => make('M0 0 X10 5'), /Invalid plugin icon theme/)
+  assert.throws(() => make('M0 0 <script>run()</script>'), /Invalid plugin icon theme/)
+  for (const ext of ['js', 'html', 'svg', 'wasm']) {
+    const extra = make('M0 0 L10 5Z', [[`assets/extra.${ext}`, Buffer.from('extra')]])
+    await data.setPlugin([extra.metadata], {category: 'theme'})
+    assert.equal((await data.scan(extra)).auto_merge_eligible, false)
+  }
+})

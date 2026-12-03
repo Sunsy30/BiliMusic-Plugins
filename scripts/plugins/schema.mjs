@@ -238,12 +238,13 @@ function validateRelease(value, published, executable = false, source = false) {
 
 export function validatePluginEntry(value, published = false, format = 'legacy') {
   const source = format === 'source'
-  const {repository, supportUrl, maintainers, ...wire} = value ?? {}
+  const {repository, supportUrl, maintainers, publisher, ...wire} = value ?? {}
   if (source) validateOwnership({repository, supportUrl, maintainers})
   validateFields(source ? wire : value, 'plugin entry', ['id', 'name', 'description', 'author', 'category', 'keywords', 'releases'], ['icon', 'screenshots'])
   validatePattern(value.id, pluginPattern, 'plugin id')
   validatePattern(value.author, publisherPattern, 'author id')
-  requireValue(value.id.split('.')[0] === value.author, 'plugin publisher namespace')
+  if (source && publisher !== undefined) validatePattern(publisher, publisherPattern, 'publisher id')
+  requireValue(value.id.split('.')[0] === (source ? (publisher ?? value.author) : value.author), 'plugin publisher namespace')
   validateText(value.name, 'plugin name', 120)
   validateText(value.description, 'plugin description', 1000)
   requireValue((format === 'legacy' ? ['recommendation', 'hot-search', 'theme'] : ['recommendation', 'hot-search', 'theme', 'tool', 'provider']).includes(value.category), 'plugin category')
@@ -272,6 +273,14 @@ export function validatePluginEntry(value, published = false, format = 'legacy')
     versions.every((version, index) => index === 0 || compareVersions(versions[index - 1], version) > 0),
     'release version order'
   )
+}
+
+// Delegation is source-only. The signed author field remains the owning namespace.
+export function sourcePluginPublisher(plugin, authors) {
+  const author = authors.get(plugin.author)
+  const publisher = authors.get(plugin.publisher ?? plugin.author)
+  requireValue(author && publisher && (author === publisher || (author.organization && author.organization.id === publisher.organization?.id)), 'plugin publisher namespace')
+  return publisher.id
 }
 
 export function validateRevocations(value, plugins) {

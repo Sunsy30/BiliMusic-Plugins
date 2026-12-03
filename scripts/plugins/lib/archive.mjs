@@ -3,7 +3,7 @@ import * as contract from './contract.mjs'
 import * as theme from './theme.mjs'
 
 const {isPackagePath, manifestResources, validateManifest} = contract
-const {THEME_ASSET_SLOTS, THEME_LIMITS, validateThemeDocument, validThemeAsset} = theme
+const {ICON_THEME_LIMIT, validateIconThemeDocument, THEME_ASSET_SLOTS, THEME_LIMITS, validateThemeDocument, validThemeAsset} = theme
 
 export const LIMITS = Object.freeze({archive: 16 * 1024 * 1024, expanded: 64 * 1024 * 1024, files: 2048, manifest: 64 * 1024})
 const localSignature = 0x04034b50
@@ -32,7 +32,7 @@ function check(condition, message) {
 
 function pathAllowed(name) {
   return isPackagePath(name) && (name === 'manifest.json' || (
-    /^(?:code|views|assets|themes)\//.test(name) && !/\.(?:bmplugin|zip)$/i.test(name)
+    /^(?:code|views|assets|themes|icons)\//.test(name) && !/\.(?:bmplugin|zip)$/i.test(name)
   ))
 }
 
@@ -71,6 +71,11 @@ function verifyFiles(files) {
       }
     }
     check(total <= THEME_LIMITS.total, `Theme resources exceed their size limit: ${theme.entry}`)
+  }
+  for (const iconTheme of manifest.contributes?.iconThemes ?? []) {
+    const source = files.get(iconTheme.entry)
+    check(source.length <= ICON_THEME_LIMIT, `Icon theme document exceeds its size limit: ${iconTheme.entry}`)
+    validateIconThemeDocument(JSON.parse(new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(source)), source.length)
   }
   return manifest
 }

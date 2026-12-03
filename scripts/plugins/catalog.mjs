@@ -4,7 +4,7 @@ import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {isDeepStrictEqual, parseArgs} from 'node:util'
 import {assetLimit, catalogLimit, compareVersions, executablePackageLimit, getAssetPaths, getPackagePath, packageLimit, trustLimit, validateAuthor, validateCatalog, validateCatalogV2, validateCatalogV3, validatePackageForRelease, validatePluginEntry, validateServiceReferences, validateTrustMetadata} from './schema.mjs'
-import {desktopSnapshotLifetime, resolveOrganization, validateCatalogV4, validateDesktopTrust, validateIndexOrganization, validateOrganizations, validateOwnership} from './schema.mjs'
+import {desktopSnapshotLifetime, resolveOrganization, sourcePluginPublisher, validateCatalogV4, validateDesktopTrust, validateIndexOrganization, validateOrganizations, validateOwnership} from './schema.mjs'
 import {downloadReleaseAsset, validateReleaseUrl} from './lib/release-asset.mjs'
 
 const registryRoot = fileURLToPath(new URL('../../plugins/', import.meta.url))
@@ -121,6 +121,7 @@ async function readRegistry(source, revision, expiresAt, desktopOnly = false, pu
     throw new Error('Invalid source registry')
   }
   const authors = await readSourceAuthors(source)
+  const registeredAuthors = new Map(authors.map(author => [author.id, author]))
   const ownership = new Map()
   const releaseUrls = new Map()
   const content = new Map()
@@ -170,7 +171,8 @@ async function readRegistry(source, revision, expiresAt, desktopOnly = false, pu
           })
         )
       }
-      const {repository, supportUrl, maintainers, ...entry} = metadata
+      const {repository, supportUrl, maintainers, publisher, ...entry} = metadata
+      entry.author = sourcePluginPublisher({...entry, publisher}, registeredAuthors)
       ownership.set(metadata.id, {repository, supportUrl, maintainers})
       return {...entry, releases}
     })
@@ -811,12 +813,13 @@ export async function renewDesktopV4({previous, output, privateKey, recoveryPubl
   let index = {...authority.index, revoked, revision: renewed.revision, issuedAt: now, expiresAt}
   if (metadataSource) {
     const authors = await readSourceAuthors(metadataSource)
+    const registeredAuthors = new Map(authors.map(author => [author.id, author]))
     const plugins = new Map()
     const releaseUrls = new Map(authority.index.plugins.flatMap(plugin => plugin.releases.filter(release => release.releaseUrl).map(release => [`${plugin.id}/${release.version}`, release.releaseUrl])))
     for (const {id, author} of active.plugins) {
       const metadata = await readJson(join(metadataSource, 'packages', id, 'plugin.json'), packageLimit)
       validatePluginEntry(metadata, false, 'source')
-      if (metadata.id !== id || metadata.author !== author || !authors.some(entry => entry.id === author)) throw new Error(`Metadata source differs from signed ownership: ${id}`)
+      if (metadata.id !== id || sourcePluginPublisher(metadata, registeredAuthors) !== author) throw new Error(`Metadata source differs from signed ownership: ${id}`)
       plugins.set(id, metadata)
     }
     index = websiteIndex(renewed, authors, plugins, releaseUrls)

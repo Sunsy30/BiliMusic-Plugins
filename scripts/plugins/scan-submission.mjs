@@ -5,11 +5,11 @@ import {isDeepStrictEqual, parseArgs} from 'node:util'
 import {parse as parseHtml} from 'parse5'
 import {PERMISSIONS} from './lib/contract.mjs'
 import {scanJs, walk} from './lib/submission-js.mjs'
-import {validateThemeDocument} from './lib/theme.mjs'
+import {validateIconThemeDocument, validateThemeDocument} from './lib/theme.mjs'
 import {sandboxSmoke} from './sandbox-smoke.mjs'
 import {downloadReleaseAsset} from './lib/release-asset.mjs'
 import {readSourceAuthors, verifyExecutableManifest} from './catalog.mjs'
-import {assetLimit, compareVersions, executablePackageLimit, getAssetPaths, packageLimit, validatePluginEntry} from './schema.mjs'
+import {assetLimit, compareVersions, executablePackageLimit, getAssetPaths, packageLimit, validatePluginEntry, sourcePluginPublisher} from './schema.mjs'
 
 const protectedFiles = ['organizations.json', 'registry.json']
 // Allowlist local read scopes. Unknown/new permissions need manual review.
@@ -41,6 +41,7 @@ async function loadRegistry(source) {
     const plugin = JSON.parse(await readBounded(join(folder, 'plugin.json')))
     validatePluginEntry(plugin, false, 'source')
     if (plugin.id !== name || !authors.has(plugin.author)) throw new Error('Invalid plugin identity or author reference')
+    sourcePluginPublisher(plugin, authors)
     plugins.set(plugin.id, plugin)
   }
   return {authors, plugins}
@@ -174,20 +175,26 @@ function imageMatches(path, bytes) {
   return bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
 }
 
-function declarationOnly({manifest, files}) {
+export function declarationOnly({manifest, files}) {
   if (manifest.entry !== null || manifest.permissions.length || manifest.dependencies?.length) return false
-  if (!manifest.contributes?.themes?.length || Object.keys(manifest.contributes).some(key => key !== 'themes')) return false
-  const themes = new Set(manifest.contributes.themes.map(theme => theme.entry))
+  const contributions = manifest.contributes ?? {}
+  if (Object.keys(contributions).length !== 1) return false
+  const iconTheme = Boolean(contributions.iconThemes?.length)
+  const declarations = iconTheme ? contributions.iconThemes : contributions.themes
+  if (!declarations?.length) return false
+  const themes = new Set(declarations.map(theme => theme.entry))
+  if (![...themes].every(path => files.has(path))) return false
   const decode = new TextDecoder('utf-8', {fatal: true})
   for (const [path, bytes] of files) {
     if (path === 'manifest.json') continue
     try {
       if (themes.has(path)) {
-        const theme = validateThemeDocument(JSON.parse(decode.decode(bytes)))
-        if (Object.keys(theme).some(key => !['light', 'dark'].includes(key))) return false
+        const document = JSON.parse(decode.decode(bytes))
+        if (iconTheme) validateIconThemeDocument(document, bytes.length)
+        else if (Object.keys(validateThemeDocument(document)).some(key => !['light', 'dark'].includes(key))) return false
       } else if (/\.(?:png|jpe?g|webp)$/iu.test(path)) {
         if (!imageMatches(path, bytes)) return false
-      } else if (/(?:^|\/)(?:NOTICE\.txt|LICENSE|README\.md)$/u.test(path)) {
+      } else if (/(?:^|\/)(?:NOTICE\.txt|LICENSE(?:\.txt)?|README\.md)$/u.test(path)) {
         const text = decode.decode(bytes)
         if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)) return false
       } else {
@@ -275,7 +282,7 @@ export async function scanSubmission({baseline, source, allowOrganizationUpdates
         mergeBlocks.add('投稿人未匹配插件及作者已登记的 GitHub 身份')
       }
       if (!previous) newPlugin = true
-      if (previous && (previous.author !== plugin.author || !isDeepStrictEqual(previous.maintainers, plugin.maintainers))) escalated = true
+      if (previous && (previous.author !== plugin.author || previous.publisher !== plugin.publisher || !isDeepStrictEqual(previous.maintainers, plugin.maintainers))) escalated = true
       if (!previous && plugin.maintainers?.some(person => person.github?.toLowerCase() !== login)) mergeBlocks.add('新插件登记了其他维护者')
       if (plugin.category !== 'theme') mergeBlocks.add('只有纯声明主题可自动合并')
       const publicSource = Boolean(plugin.repository) && await isPublic(plugin.repository)
