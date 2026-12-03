@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "summary": "插件收录仓支持三级安全审核、纯声明主题自动合并和 v4 签发",
+  "platforms": ["all"],
+  "detail": "审核覆盖权限差异、AST 和隔离冒烟。发布工作流支持官网及 Gitee 镜像同步、定时续期、应急吊销和只读 dry run。由收录仓 main 直接交付。"
+}

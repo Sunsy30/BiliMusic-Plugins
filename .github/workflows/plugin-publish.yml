@@ -1,0 +1,64 @@
+name: plugin-catalog-publish
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/**']
+  schedule:
+    - cron: '17 */12 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        description: Build and verify without modifying either mirror
+        default: true
+      revoke:
+        type: string
+        description: Optional plugin-id@version to revoke
+
+permissions: {}
+
+concurrency:
+  group: plugin-catalog-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'licpp/BiliMusic-Plugins'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment: plugin-catalog-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify and publish v4
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          REVOKE: ${{ inputs.revoke }}
+          PUBLISH_MODE: ${{ github.event_name == 'schedule' && 'renew' || 'build' }}
+          PUBLISH_SUMMARY: ${{ runner.temp }}/plugin-catalog-summary.json
+          PLUGIN_V4_SIGNING_PRIVATE_KEY: ${{ secrets.PLUGIN_V4_SIGNING_PRIVATE_KEY }}
+          RELEASE_SSH_PRIVATE_KEY: ${{ secrets.RELEASE_SSH_PRIVATE_KEY }}
+          RELEASE_SSH_HOST: ${{ secrets.RELEASE_SSH_HOST }}
+          RELEASE_SSH_USER: ${{ secrets.RELEASE_SSH_USER }}
+          RELEASE_SSH_KNOWN_HOSTS: ${{ secrets.RELEASE_SSH_KNOWN_HOSTS }}
+          PLUGIN_WEBSITE_ROOT: ${{ secrets.PLUGIN_WEBSITE_ROOT }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          PLUGIN_V4_RECOVERY_PUBLIC_KEY: ${{ vars.PLUGIN_V4_RECOVERY_PUBLIC_KEY }}
+          PLUGIN_V4_TRUST_DESKTOP_JSON: ${{ vars.PLUGIN_V4_TRUST_DESKTOP_JSON }}
+          PLUGIN_WEBSITE_URL: ${{ vars.PLUGIN_WEBSITE_URL }}
+          PLUGIN_MIRROR_URL: ${{ vars.PLUGIN_MIRROR_URL }}
+          PLUGIN_MIRROR_GIT: ${{ vars.PLUGIN_MIRROR_GIT }}
+        run: node scripts/plugins/publish.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-catalog-summary
+          path: ${{ runner.temp }}/plugin-catalog-summary.json
+          if-no-files-found: error
+          retention-days: 14

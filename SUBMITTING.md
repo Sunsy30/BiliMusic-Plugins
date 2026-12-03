@@ -32,8 +32,8 @@ bilimusic-plugin dev
 - 可选的市场图标和截图放在 `plugins/assets/<插件 ID>/`，使用可分发的 PNG、JPEG 或 WebP，每张最大 3 MiB。主题随包提供主题描述和资源。
 - 在 PR 写明源码提交 SHA、构建方式、依赖锁、已验证平台和权限用途。网络访问须声明具体域名，第三方账号路由需要维护者审核。插件播放使用 B 站来源。
 
-CI 在 PR 更新时生成体检报告，展示前后权限差异及归属。首次投稿和权限扩大进入人工审阅。常规版本更新可快速审阅，包结构、摘要、历史、归属与明显违规源码仍须通过检查。
+CI 在 PR 更新时报告 L0、L1 或 L2、权限差异、源码检测和沙箱结果。满足条件的 L0 纯声明主题可以自动合并。已有作者须提前在作者记录登记其 GitHub 登录名，新作者在投稿时登记自己的登录名。其他分级见 [安全审核](README.md#安全审核)。
 
-本机校验需先执行 `npm ci --ignore-scripts`。可用 `node scripts/plugins/check-submission.mjs <基线SHA> <投稿SHA>` 预检 Git 变更。签名由维护者在独立环境操作。
+本机校验需先执行 `npm ci --ignore-scripts`。可用 `node scripts/plugins/check-submission.mjs <基线SHA> <投稿SHA> --pr-author <GitHub登录名>` 预检 Git 变更。签发在受 `main` 分支限制的发布环境完成。
 
 [SDK 契约](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/SDK.md) · [包和目录格式](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/PACKAGE.md)

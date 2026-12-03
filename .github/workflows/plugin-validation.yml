@@ -2,8 +2,10 @@ name: plugin-registry-validation
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths: ['plugins/**', 'scripts/**', 'package*.json', '.github/workflows/plugin-validation.yml']
   pull_request_target:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
@@ -21,25 +23,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+      - run: sudo apt-get -qq install -y bubblewrap
       - run: npm ci --ignore-scripts
       - run: node scripts/plugins/catalog.mjs validate
       - run: node --test scripts/tests/*.mjs
 
   scan-submission:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request_target' && github.repository == 'licpp/BiliMusic-Plugins'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     permissions:
       contents: read
-      issues: write
-      pull-requests: write
-      statuses: write
     concurrency:
       group: plugin-submission-${{ github.event.pull_request.number }}
       cancel-in-progress: true
+    outputs:
+      success: ${{ steps.scan.outcome == 'success' }}
+      risk_level: ${{ steps.scan.outputs.risk_level }}
+      auto_merge_eligible: ${{ steps.scan.outputs.auto_merge_eligible }}
     steps:
-      # Use the base branch scanner and dependency lock exclusively. The proposed
-      # commit is read as Git data, and plugins are never executed by this workflow.
+      # The fork commit is fetched and read as data. All tools and npm inputs
+      # come from the exact main commit supplied by the event.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -48,7 +52,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+      - run: sudo apt-get -qq install -y bubblewrap
       - run: npm ci --ignore-scripts
       - id: scan
         continue-on-error: true
@@ -56,53 +60,127 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          REPOSITORY_READ_TOKEN: ${{ github.token }}
         run: |
           git fetch --no-tags origin "refs/pull/$PR/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
           flags=()
           if [[ "$ASSOCIATION" == OWNER ]]; then flags+=(--allow-organization-updates); fi
-          node scripts/plugins/check-submission.mjs "$BASE" "$HEAD" --report "$RUNNER_TEMP/plugin-submission.md" "${flags[@]}" >> "$GITHUB_OUTPUT"
-      - name: Update the PR scan report
+          node scripts/plugins/check-submission.mjs "$BASE" "$HEAD" \
+            --pr-author "$PR_AUTHOR" --report "$RUNNER_TEMP/plugin-submission.md" "${flags[@]}" >> "$GITHUB_OUTPUT"
+      - name: Save scan report
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-submission-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plugin-submission.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  report:
+    if: always() && github.event_name == 'pull_request_target' && github.repository == 'licpp/BiliMusic-Plugins' && !cancelled()
+    needs: scan-submission
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: plugin-submission-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review
+      - name: Update labels, report and commit status
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          RESULT: ${{ steps.scan.outcome }}
-          CLASSIFICATION: ${{ steps.scan.outputs.classification }}
+          SCAN_SUCCESS: ${{ needs.scan-submission.outputs.success }}
+          RISK: ${{ needs.scan-submission.outputs.risk_level }}
         run: |
-          current=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          current=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')
           if [[ "$current" != "$HEAD" ]]; then exit 0; fi
-          report="$RUNNER_TEMP/plugin-submission.md"
+          report="$RUNNER_TEMP/review/plugin-submission.md"
           if [[ ! -s "$report" ]]; then
-            printf '%s\n' '<!-- bilimusic-submission-scan -->' '## 插件投稿体检' '扫描未完成。请检查工作流日志并重试。' > "$report"
+            mkdir -p "$(dirname "$report")"
+            printf '%s\n' '<!-- bilimusic-submission-scan -->' '## 🔴 L2 · 高敏权限需人工精审' '扫描未完成。请重试工作流。' > "$report"
           fi
           python3 - "$report" <<'PY'
           import pathlib
           import sys
           path = pathlib.Path(sys.argv[1])
           report = path.read_text()
-          if len(report) > 58000:
-              path.write_text(report[:58000].rsplit('\n', 1)[0] + '\n\n报告已截断。\n')
+          if len(report.encode()) > 58000:
+              path.write_text(report.encode()[:58000].decode(errors='ignore').rsplit('\n', 1)[0] + '\n\n报告已截断。\n')
           PY
           api="repos/$GITHUB_REPOSITORY/issues/$PR"
-          comment=$(gh api --paginate "$api/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- bilimusic-submission-scan -->"))) | .id' | head -n 1)
+          comment=$(gh api --paginate "$api/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- bilimusic-submission-scan -->"))) | .id' | sed -n '1p')
           if [[ -n "$comment" ]]; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment" -F "body=@$report" --silent
           else
             gh api --method POST "$api/comments" -F "body=@$report" --silent
           fi
+          case "$RISK" in
+            L0) wanted=(risk-l0-auto);;
+            L1) wanted=(risk-l1-low);;
+            *) wanted=(risk-l2-manual manual-review-required);;
+          esac
           labels=$(gh api --paginate "$api/labels" --jq '.[].name')
-          for label in new-plugin permission-escalation routine-update; do
-            if [[ "$RESULT" == success && "$label" == "$CLASSIFICATION" ]]; then
+          for label in risk-l0-auto risk-l1-low risk-l2-manual manual-review-required new-plugin permission-escalation routine-update; do
+            if printf '%s\n' "${wanted[@]}" | grep -Fxq "$label"; then
+              case "$label" in
+                risk-l0-auto) color=2DA44E;;
+                risk-l1-low) color=D4A72C;;
+                *) color=CF222E;;
+              esac
+              if ! gh api "repos/$GITHUB_REPOSITORY/labels/$label" --silent 2>/dev/null; then
+                gh api --method POST "repos/$GITHUB_REPOSITORY/labels" -f "name=$label" -f "color=$color" --silent 2>/dev/null ||
+                  gh api "repos/$GITHUB_REPOSITORY/labels/$label" --silent
+              fi
               gh api --method POST "$api/labels" -f "labels[]=$label" --silent
             elif grep -Fxq "$label" <<< "$labels"; then
               gh api --method DELETE "$api/labels/$label" --silent
             fi
           done
           state=failure
-          if [[ "$RESULT" == success ]]; then state=success; fi
+          if [[ "$SCAN_SUCCESS" == true ]]; then state=success; fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f "state=$state" \
             -f 'context=plugins/submission-scan' -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
           [[ "$state" == success ]]
+
+  merge:
+    needs: [scan-submission, report]
+    if: needs.scan-submission.outputs.success == 'true' && needs.scan-submission.outputs.risk_level == 'L0' && needs.scan-submission.outputs.auto_merge_eligible == 'true' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    concurrency:
+      group: plugin-l0-merge-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    steps:
+      - name: Merge verified L0 submission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          pr=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid,baseRefName,isDraft,state)
+          if ! jq -e --arg head "$HEAD" '.state == "OPEN" and .headRefOid == $head and .baseRefName == "main" and (.isDraft | not)' <<< "$pr" >/dev/null; then exit 0; fi
+          comment() { gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$1" >/dev/null; }
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$main" != "$BASE" ]] || ! gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$HEAD" >/dev/null 2>&1; then
+            comment 'L0 体检已通过，但暂时无法自动合并。请将分支 rebase 到最新 main 并重试。如仍无法合并，请联系维护者。'
+            exit 0
+          fi
+          # A GITHUB_TOKEN merge suppresses the push trigger. Explicit dispatch is
+          # supported and uses the same protected main-only publisher.
+          gh workflow run plugin-publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f dry_run=false
+          comment '投稿已通过 L0 安检并自动合入，原始提交和署名已保留。插件目录已进入自动签发与上架流程。'

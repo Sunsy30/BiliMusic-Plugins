@@ -115,7 +115,7 @@ function indexProjection(index) {
   return {...index, authors, plugins}
 }
 
-async function readRegistry(source, revision, expiresAt, desktopOnly = false) {
+async function readRegistry(source, revision, expiresAt, desktopOnly = false, publishedAsset) {
   const registry = await readJson(join(source, 'registry.json'), packageLimit)
   if (registry?.schemaVersion !== 1 || Object.keys(registry).some(field => !['schemaVersion', 'revoked', 'serviceDescriptors'].includes(field))) {
     throw new Error('Invalid source registry')
@@ -142,7 +142,9 @@ async function readRegistry(source, revision, expiresAt, desktopOnly = false) {
         included.map(async release => {
           if (release.format === 'bmplugin/1') {
             const {releaseUrl, ...wireRelease} = release
-            const bytes = releaseUrl ? await downloadReleaseAsset(release) : await readFileBounded(join(pluginPath, `${release.version}.bmplugin`), executablePackageLimit)
+            const bytes = releaseUrl
+              ? (await publishedAsset?.(metadata, release)) ?? await downloadReleaseAsset(release)
+              : await readFileBounded(join(pluginPath, `${release.version}.bmplugin`), executablePackageLimit)
             if (releaseUrl) releaseUrls.set(`${metadata.id}/${release.version}`, releaseUrl)
             await verifyExecutableManifest(bytes, metadata, release)
             const published = {...wireRelease, sha256: sha256(bytes), size: bytes.length}
@@ -676,7 +678,7 @@ export async function createDesktopTrust({output, recoveryPrivateKey, publicKey,
   return trust
 }
 
-export async function buildDesktopV4({source, output, privateKey, recoveryPublicKey, trust, revision, expiresAt, previous, firstRelease = false, predecessorV3, desktopPublicKey}) {
+export async function buildDesktopV4({source, output, privateKey, recoveryPublicKey, trust, revision, expiresAt, previous, firstRelease = false, predecessorV3, desktopPublicKey, retainRevocations = false}) {
   if (!source || !output || !privateKey || !recoveryPublicKey || !trust || firstRelease === Boolean(previous) || (firstRelease && revision !== 1) || Boolean(predecessorV3) !== Boolean(desktopPublicKey))
     throw new Error('Build V4 requires source, output, signed trust, signing keys and a previous publication or explicit first release')
   const target = resolve(output)
@@ -688,22 +690,33 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
       if (error.code !== 'ENOENT') throw error
     }
   )
-  const [signer, root, trustBytes, registry] = await Promise.all([loadKey(privateKey, 'private'), loadKey(recoveryPublicKey, 'public'), readFileBounded(trust, trustLimit), readRegistry(source, revision, expiresAt, true)])
+  const [signer, root, trustBytes] = await Promise.all([loadKey(privateKey, 'private'), loadKey(recoveryPublicKey, 'public'), readFileBounded(trust, trustLimit)])
   const current = openDesktopTrust(trustBytes, root)
   if (!sameKey(createPublicKey(signer), current.key)) throw new Error('V4 signer does not match desktop trust')
-  const now = secondsNow()
-  const {signingEpoch, ...desktop} = registry.desktop
   const {epoch, keyId} = current.trust
-  const catalog = checkDesktopCatalog({...desktop, schemaVersion: 4, epoch, keyId, issuedAt: now}, current.trust, now, false)
+  const retained = new Map()
   let floor
   if (previous) {
-    const prior = await verifyDesktopV4(directoryReader(previous), root, now, true)
+    const prior = await verifyDesktopV4(directoryReader(previous), root, secondsNow(), true, retained)
     if (epoch < prior.trust.epoch || (epoch === prior.trust.epoch && current.digest !== prior.digest)) {
       throw new Error('Desktop trust cannot go backward or change within an epoch')
     }
-    if (epoch === prior.trust.epoch) checkPreviousCatalog(prior.catalog, catalog)
-    else checkPreservedReleases(prior.catalog, catalog)
     floor = prior.catalog
+  }
+  const {desktop, content, authors, ownership, releaseUrls} = await readRegistry(source, revision, expiresAt, true, (plugin, release) => {
+    const bytes = retained.get(getPackagePath(plugin, release))
+    if (bytes?.length === release.size) return bytes
+  })
+  if (floor && retainRevocations) {
+    const known = new Set(desktop.revoked.map(({id, version}) => `${id}/${version}`))
+    desktop.revoked.push(...floor.revoked.filter(({id, version}) => !known.has(`${id}/${version}`)))
+  }
+  const now = secondsNow()
+  const {signingEpoch, ...unsigned} = desktop
+  const catalog = checkDesktopCatalog({...unsigned, schemaVersion: 4, epoch, keyId, issuedAt: now}, current.trust, now, false)
+  if (floor) {
+    if (epoch === floor.epoch) checkPreviousCatalog(floor, catalog)
+    else checkPreservedReleases(floor, catalog)
   }
   if (predecessorV3) {
     const key = await loadKey(desktopPublicKey, 'public')
@@ -713,8 +726,8 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
     floor ??= projection
   }
   validateNewServiceReferences(catalog, floor)
-  registry.content.set('trust-desktop.json', trustBytes)
-  return writeDesktopV4(target, registry.content, catalog, signer, root, websiteIndex(catalog, registry.authors, registry.ownership, registry.releaseUrls))
+  content.set('trust-desktop.json', trustBytes)
+  return writeDesktopV4(target, content, catalog, signer, root, websiteIndex(catalog, authors, ownership, releaseUrls))
 }
 
 export async function renewDesktopV4({previous, output, privateKey, recoveryPublicKey, extendLifetime = false, revoke, metadataSource}) {

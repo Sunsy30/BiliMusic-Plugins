@@ -5,11 +5,12 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {buildPluginArchive} from '../plugins/lib/archive.mjs'
+import {sandboxSmoke} from '../plugins/sandbox-smoke.mjs'
 import {permissionDiff, scanArchive, scanSubmission, submissionReport} from '../plugins/scan-submission.mjs'
 
 const json = value => JSON.stringify(value, null, 2)
 const organization = {schemaVersion: 1, organizations: [{id: 'bilimusic', name: 'BiliMusic', official: true, authors: ['bilimusic']}]}
-const author = {id: 'community', name: 'Community maintainer', description: 'Community plugins'}
+const author = {id: 'community', name: 'Community maintainer', description: 'Community plugins', maintainers: [{name: 'Community maintainer', github: 'contributor'}]}
 const entry = {id: 'community.demo', name: 'Demo', description: 'Community demo', author: author.id, category: 'tool', keywords: [], repository: 'https://github.com/example/demo'}
 const version = '1.0.0'
 const url = version => `https://github.com/example/demo/releases/download/v${version}/demo.bmplugin`
@@ -22,10 +23,11 @@ function release(version, permissions = [], options = {}) {
   const built = buildPluginArchive(
     new Map([
       ['manifest.json', Buffer.from(json(manifest))],
-      ['code/main.js', Buffer.from(options.code ?? 'export function activate(sdk) {}')]
+      ...(manifest.entry ? [[manifest.entry, Buffer.from(options.code ?? 'export function activate(sdk) {}')]] : []),
+      ...(options.files ?? [])
     ])
   )
-  const fields = Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== 'id' && key !== 'entry'))
+  const fields = Object.fromEntries(Object.entries(manifest).filter(([key]) => !['id', 'entry', 'contributes'].includes(key)))
   const bytes = options.invalid ? Buffer.from('not a zip') : built
   return {bytes, metadata: {...fields, releaseUrl: url(version), sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, changelog: ['Updates'], ...options.metadata}}
 }
@@ -50,6 +52,8 @@ async function fixture(t, starting) {
       scanSubmission({
         baseline,
         source,
+        checkRepository: async () => true,
+        prAuthor: 'Contributor',
         fetchAsset: async asset => (asset.href === next?.metadata.releaseUrl ? new Response(next.bytes) : new Response(null, {status: 404})),
         ...options
       })
@@ -73,7 +77,7 @@ test('new, routine and elevated submissions report scope and ownership', async t
   assert.deepEqual(escalated.failures, [])
   assert.equal(escalated.classification, 'permission-escalation')
   const report = submissionReport(escalated)
-  for (const expected of ['POST', '权限或范围', 'contributor', 'repository']) assert.ok(report.includes(expected))
+  for (const expected of ['POST', '权限或范围', 'example.com', '🔴 L2']) assert.ok(report.includes(expected))
   await existing.setPlugin([first.metadata], {maintainers: [{name: 'Maintainer'}]})
   assert.equal((await existing.scan()).classification, 'permission-escalation')
 })
@@ -160,4 +164,104 @@ test('archive checks block direct host access, dynamic code, CSP bypass, credent
   assert.deepEqual(obscured.failures, [])
   assert.match(obscured.warnings.join(), /obfuscation/)
   assert.match(inspect('views/view.js', '/*' + 'a'.repeat(30000) + '*/').warnings.join(), /long bundled lines/)
+})
+
+function themeRelease(version, extra = {}) {
+  const entry = 'themes/colors.json'
+  return release(version, extra.permissions ?? [], {
+    manifest: {entry: null, contributes: {themes: [{id: 'colors', title: 'Colors', entry}]}},
+    files: [[entry, Buffer.from('{"light":{"accent":"#aabbcc"}}')], ...(extra.files ?? [])]
+  })
+}
+
+test('only zero-permission declarative themes owned by the PR submitter can auto-merge', async t => {
+  const fixtureData = await fixture(t)
+  const first = themeRelease('1.0.0')
+  await fixtureData.setPlugin([first.metadata], {category: 'theme'})
+  const l0 = await fixtureData.scan(first)
+  assert.equal(l0.risk_level, 'L0')
+  assert.equal(l0.auto_merge_eligible, true)
+  assert.match(submissionReport(l0), /🟢 L0/)
+  for (const prAuthor of [undefined, 'different-author']) {
+    assert.equal((await fixtureData.scan(first, {prAuthor})).auto_merge_eligible, false)
+  }
+  const privateSource = await fixtureData.scan(first, {checkRepository: async () => false})
+  assert.equal(privateSource.risk_level, 'L2')
+  assert.match(privateSource.reasons.join(), /公开 repository/)
+  await rm(join(fixtureData.baseline, 'authors', 'community.json'))
+  assert.equal((await fixtureData.scan(first)).auto_merge_eligible, true)
+
+  const existing = await fixture(t, first)
+  const update = themeRelease('1.1.0')
+  await existing.setPlugin([update.metadata, first.metadata], {category: 'theme'})
+  assert.equal((await existing.scan(update)).auto_merge_eligible, true)
+  assert.equal((await existing.scan(update, {prAuthor: 'different-author'})).auto_merge_eligible, false)
+  const takeover = {...author, maintainers: [{name: 'Other', github: 'different-author'}]}
+  await writeFile(join(existing.source, 'authors', 'community.json'), JSON.stringify(takeover))
+  assert.equal((await existing.scan(update, {prAuthor: 'different-author'})).auto_merge_eligible, false)
+})
+
+test('active or non-allowlisted theme assets and sensitive scopes never auto-merge', async t => {
+  const fixtures = await fixture(t)
+  for (const extension of ['js', 'mjs', 'cjs', 'html', 'htm', 'wasm', 'svg', 'woff2', 'json']) {
+    const candidate = themeRelease('1.0.0', {files: [[`assets/unexpected.${extension}`, Buffer.from('{}')]]})
+    await fixtures.setPlugin([candidate.metadata], {category: 'theme'})
+    assert.equal((await fixtures.scan(candidate)).auto_merge_eligible, false, extension)
+  }
+  for (const permission of [request(), {name: 'accounts.connect', scope: {providers: ['music']}}, fileWrite('text/plain'), {name: 'audio.capture'}, {name: 'files.read'}]) {
+    const candidate = release('1.0.0', [permission])
+    await fixtures.setPlugin([candidate.metadata])
+    assert.equal((await fixtures.scan(candidate)).risk_level, 'L2', permission.name)
+  }
+})
+
+test('clean local read update is L1, added permissions and AST or smoke findings are L2', async t => {
+  const original = release('1.0.0', [{name: 'player.read'}])
+  const fixtures = await fixture(t, original)
+  const next = release('1.1.0', [{name: 'player.read'}], {code: 'export function activate(sdk) { sdk.player.getState() }'})
+  await fixtures.setPlugin([next.metadata, original.metadata])
+  const clean = await fixtures.scan(next)
+  assert.equal(clean.risk_level, 'L1')
+  assert.equal(clean.auto_merge_eligible, false)
+  assert.match(submissionReport(clean), /沙箱冒烟 · passed/)
+  assert.match(submissionReport(clean), /player\.getState/)
+  const expanded = release('1.1.0', [{name: 'player.read'}, {name: 'library.read'}])
+  await fixtures.setPlugin([expanded.metadata, original.metadata])
+  const escalation = await fixtures.scan(expanded)
+  assert.equal(escalation.risk_level, 'L2')
+  assert.match(escalation.reasons.join(), /permission-escalation/)
+
+  for (const [code, reason] of [
+    ['eval("1")', /Dynamic/],
+    ['new Function("return 1")', /Dynamic/],
+    ['globalThis["fe" + "tch"]("https://example.com")', /network/],
+    ['navigator.sendBeacon("https://example.com")', /network/],
+    ['import(path)', /Dynamic import/],
+    ['setTimeout("run()", 10)', /String timer/],
+    ['const _0x432a = 1', /obfuscation/],
+    ['export function activate({library: {listPlaylists}}) { listPlaylists() }', /library.read/],
+    ['export function activate() { throw new Error("private plugin text") }', /sandbox smoke failed/]
+  ]) {
+    const candidate = release('1.1.0', [{name: 'player.read'}], {code})
+    await fixtures.setPlugin([candidate.metadata, original.metadata])
+    const result = await fixtures.scan(candidate)
+    assert.equal(result.risk_level, 'L2', code)
+    assert.match([...result.failures, ...result.warnings].join(), reason)
+    assert.doesNotMatch(submissionReport(result), /private plugin text/)
+  }
+})
+
+test('isolated smoke loads clean modules and blocks loops and forbidden runtime globals', async () => {
+  const run = source => sandboxSmoke({manifest: {entry: 'code/main.js', permissions: []}, files: new Map([
+    ['code/main.js', Buffer.from(source)],
+    ['code/helper.js', Buffer.from('export const safe = () => 1')]
+  ])})
+  assert.deepEqual(await run('import {safe} from "./helper.js"; export async function activate() { await safe() }'), {status: 'passed'})
+  const outcomes = await Promise.all([
+    run('export function activate() { while (true) {} }'),
+    run('export function activate() { return process }'),
+    run('export function activate() { try { __TAURI__ } catch {} }')
+  ])
+  assert.match(outcomes[0].reason, /1500 ms/)
+  for (const outcome of outcomes.slice(1)) assert.match(outcome.reason, /Unavailable host/)
 })

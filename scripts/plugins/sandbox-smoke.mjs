@@ -1,0 +1,88 @@
+import {spawn} from 'node:child_process'
+import {resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+
+const worker = fileURLToPath(new URL('./lib/sandbox-worker.mjs', import.meta.url))
+
+export async function sandboxSmoke({manifest, files}) {
+  if (manifest.entry === null) return {status: 'skipped'}
+  const failed = reason => ({status: 'failed', reason})
+  const args = ['--max-old-space-size=128', '--permission', '--experimental-vm-modules', '--no-warnings']
+  let command
+  let commandArgs
+  if (process.platform === 'linux') {
+    const node = '/sandbox/node'
+    const script = '/sandbox/worker.mjs'
+    const isolate = ['--unshare-all', '--die-with-parent', '--ro-bind', '/usr', '/usr',
+      '--ro-bind-try', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
+      '--ro-bind', process.execPath, node, '--ro-bind', worker, script,
+      '--chdir', '/sandbox', '--uid', '65534', '--gid', '65534',
+      node, ...args, '--allow-fs-read=' + script, script]
+    command = process.env.GITHUB_ACTIONS === 'true' ? '/usr/bin/sudo' : '/usr/bin/bwrap'
+    commandArgs = command.endsWith('/sudo') ? ['-n', '/usr/bin/bwrap', ...isolate] : isolate
+  } else if (process.platform === 'darwin') {
+    const profile = '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)'
+    command = '/usr/bin/sandbox-exec'
+    commandArgs = ['-p', profile, process.execPath, ...args, '--allow-fs-read=' + worker, worker]
+  } else {
+    return failed('OS isolation unavailable')
+  }
+  let sources
+  try {
+    const decode = new TextDecoder('utf-8', {fatal: true})
+    sources = Object.fromEntries([...files].filter(([path]) => /\.[cm]?js$/iu.test(path)).map(([path, bytes]) => [path, decode.decode(bytes)]))
+  } catch {
+    return failed('Invalid JavaScript encoding')
+  }
+  const {METHODS} = await import('./lib/contract.mjs')
+  return new Promise(resolveResult => {
+    let child
+    // Never pass the runner's environment, working directory, or GitHub file commands.
+    try {
+      child = spawn(command, commandArgs, {cwd: '/', env: {PATH: '/usr/bin:/bin', LANG: 'C'}, stdio: ['pipe', 'pipe', 'ignore']})
+    } catch {
+      return resolveResult(failed('Unable to start isolated worker'))
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      resolveResult(failed('Worker exceeded the 5-second deadline'))
+    }, 5000)
+    let output = ''
+    child.stdout.setEncoding('utf8').on('data', data => {
+      output += data
+      if (output.length > 64) child.kill('SIGKILL')
+    })
+    child.stdin.on('error', () => {})
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolveResult(failed('Unable to start isolated worker'))
+    })
+    child.on('close', (status, signal) => {
+      clearTimeout(timer)
+      const reasons = {
+        timeout: 'VM execution exceeded 1500 ms',
+        forbidden: 'Unavailable host global, module or SDK permission',
+        activation: 'Entry did not export activate or activation did not settle',
+        error: 'Plugin failed during load or activation'
+      }
+      const result = output.trim()
+      if (status === 0 && result === 'passed') resolveResult({status: 'passed'})
+      else resolveResult(failed(reasons[result] ?? (signal ? 'Worker terminated or exceeded its memory limit' : 'Isolated worker could not complete')))
+    })
+    const declared = new Set(manifest.permissions.map(permission => permission.name))
+    child.stdin.end(JSON.stringify({entry: manifest.entry, sources, methods: Object.fromEntries(Object.entries(METHODS).map(([name, {permission}]) => [name, !permission || declared.has(permission)]))}))
+  })
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const {readFile} = await import('node:fs/promises')
+  const {readPluginArchive} = await import('./lib/archive.mjs')
+  try {
+    const result = await sandboxSmoke(readPluginArchive(await readFile(process.argv[2])))
+    console.log(JSON.stringify(result))
+    process.exitCode = result.status === 'failed' ? 1 : 0
+  } catch {
+    console.log(JSON.stringify({status: 'failed', reason: 'Invalid plugin archive'}))
+    process.exitCode = 1
+  }
+}

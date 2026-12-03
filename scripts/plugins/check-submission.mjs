@@ -3,14 +3,14 @@ import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parseArgs} from 'node:util'
-import {scanSubmission, submissionReport} from './scan-submission.mjs'
+import {scanSubmission, submissionReport, submissionResult} from './scan-submission.mjs'
 
 const {
   positionals: [base, head],
   values
 } = parseArgs({
   allowPositionals: true,
-  options: {report: {type: 'string'}, 'allow-organization-updates': {type: 'boolean'}}
+  options: {report: {type: 'string'}, 'pr-author': {type: 'string'}, 'allow-organization-updates': {type: 'boolean'}}
 })
 const sha = /^[a-f0-9]{40}$/u
 if (!sha.test(base) || !sha.test(head)) throw new Error('Pass base and head Git commit SHAs')
@@ -38,7 +38,7 @@ try {
     }
   }
   if (failures.length) {
-    result = {classification: 'routine-update', failures, warnings: [], checks: []}
+    result = submissionResult({failures})
   } else {
     for (const [name, revision] of [
       ['base', base],
@@ -48,15 +48,15 @@ try {
       await mkdir(directory)
       execFileSync('tar', ['-xf', '-', '-C', directory], {input: git('archive', '--format=tar', revision, 'plugins'), stdio: ['pipe', 'ignore', 'pipe']})
     }
-    result = await scanSubmission({baseline: join(temp, 'base', 'plugins'), source: join(temp, 'head', 'plugins'), allowOrganizationUpdates: values['allow-organization-updates']})
+    result = await scanSubmission({baseline: join(temp, 'base', 'plugins'), source: join(temp, 'head', 'plugins'), allowOrganizationUpdates: values['allow-organization-updates'], prAuthor: values['pr-author'], changedAssets: changed.filter(path => assetPath.test(path)).map(path => path.slice('plugins/'.length))})
   }
 } catch {
-  result = {classification: 'routine-update', failures: ['Unable to prepare the merged submission. Check for conflicts with the base branch and retry.'], warnings: [], checks: []}
+  result = submissionResult({failures: ['Unable to prepare the merged submission. Check for conflicts with the base branch and retry.']})
 } finally {
   await rm(temp, {recursive: true, force: true})
 }
 const report = submissionReport(result)
 if (values.report) await writeFile(values.report, report)
 else console.log(report)
-console.log(`classification=${result.classification}`)
+for (const name of ['classification', 'risk_level', 'auto_merge_eligible']) console.log(`${name}=${result[name]}`)
 process.exitCode = result.failures.length ? 1 : 0

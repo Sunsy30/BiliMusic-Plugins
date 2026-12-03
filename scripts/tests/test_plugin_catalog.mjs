@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {generateKeyPairSync} from 'node:crypto'
-import {cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile} from 'node:fs/promises'
+import {cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
@@ -13,7 +13,7 @@ import {buildPluginArchive} from '../plugins/lib/archive.mjs'
 
 const fixtures = fileURLToPath(new URL('../../plugins/', import.meta.url))
 
-async function workspace(t, copySource = false) {
+async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'bilimusic-plugin-test-'))
   t.after(() => rm(root, {recursive: true, force: true}))
   const {privateKey, publicKey} = generateKeyPairSync('ed25519')
@@ -21,8 +21,14 @@ async function workspace(t, copySource = false) {
   const privatePath = join(root, 'private.pem')
   const publicPath = join(root, 'public.pem')
   await Promise.all([writeFile(privatePath, privateKey.export({type: 'pkcs8', format: 'pem'})), writeFile(publicPath, publicKey.export({type: 'spki', format: 'pem'}))])
-  const source = copySource ? join(root, 'source') : fixtures
-  if (copySource) await cp(fixtures, source, {recursive: true})
+  const source = join(root, 'source')
+  await cp(fixtures, source, {recursive: true})
+  // These legacy catalog tests cover declaration/1, independent of live Release assets.
+  for (const name of await readdir(join(source, 'packages'))) {
+    const folder = join(source, 'packages', name)
+    const plugin = JSON.parse(await readFile(join(folder, 'plugin.json')))
+    if (plugin.releases.every(release => release.format === 'bmplugin/1')) await rm(folder, {recursive: true})
+  }
   const output = join(root, 'primary', 'plugin-registry')
   const expiresAt = Math.floor(Date.now() / 1000) + 600
   const options = {source, output, privateKey: privatePath, revision: 1, expiresAt, firstRelease: true}
@@ -77,7 +83,7 @@ test('an altered or expired catalog and an altered package fail verification', a
 })
 
 test('updates require increasing revisions, preserve published versions, and keep revocations', async t => {
-  const {options, output, root, source} = await workspace(t, true)
+  const {options, output, root, source} = await workspace(t)
   await buildCatalog(options)
   const nextOutput = join(root, 'candidate', 'plugin-registry')
   const next = {...options, firstRelease: false, previous: output, output: nextOutput}
@@ -123,7 +129,7 @@ test('manifests are declarative and provider permissions are reserved for offici
 })
 
 test('registry asset validation rejects symlinks, mislabeled files and foreign asset paths', async t => {
-  const {options, source} = await workspace(t, true)
+  const {options, source} = await workspace(t)
   const id = 'bilimusic-examples.lantern'
   const metadataPath = join(source, 'packages', id, 'plugin.json')
   const metadata = JSON.parse(await readFile(metadataPath))
@@ -145,7 +151,7 @@ test('registry asset validation rejects symlinks, mislabeled files and foreign a
 })
 
 test('executable submissions keep historical packages and generate a verifiable v4 catalog', async t => {
-  const {root, source, output: legacyOutput, options, publicPath} = await workspace(t, true)
+  const {root, source, output: legacyOutput, options, publicPath} = await workspace(t)
   const {privateKey, publicKey} = generateKeyPairSync('ed25519')
   const recoveryPrivateKey = join(root, 'test-root-private.pem')
   const recoveryPublicKey = join(root, 'test-root-public.pem')
@@ -181,7 +187,7 @@ test('executable submissions keep historical packages and generate a verifiable 
 })
 
 test('the PR check guards trusted metadata and historical packages and allows a community metadata update', async t => {
-  const {root, source} = await workspace(t, true)
+  const {root, source} = await workspace(t)
   const guard = fileURLToPath(new URL('../plugins/check-submission.mjs', import.meta.url))
   const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
   git('init', '--initial-branch=main')
