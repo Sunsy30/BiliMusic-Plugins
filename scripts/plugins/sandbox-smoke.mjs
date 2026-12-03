@@ -24,7 +24,8 @@ export async function sandboxSmoke({manifest, files}) {
       ? ['/usr/bin/setpriv', '--reuid=65534', '--regid=65534', '--clear-groups',
         '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all', '--no-new-privs', '--']
       : ['--uid', '65534', '--gid', '65534']
-    const isolate = [...namespaces, '--die-with-parent', '--new-session', '--dir', '/sandbox', '--dev', '/dev',
+    const proc = hosted ? ['--proc', '/proc', '--remount-ro', '/proc'] : []
+    const isolate = [...namespaces, '--die-with-parent', '--new-session', '--dir', '/sandbox', '--dev', '/dev', ...proc,
       '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
       '--ro-bind', process.execPath, node, '--ro-bind', worker, script, '--chdir', '/sandbox',
       ...launcher, node, ...args, '--allow-fs-read=' + script, script]
@@ -90,7 +91,13 @@ export async function sandboxSmoke({manifest, files}) {
           /unknown option/iu.test(startup) ? 'checking the bubblewrap version' : 'initializing the OS sandbox'
         resolveResult(failed(`OS sandbox failed while ${operation}`))
       }
-      else if (startup.startsWith('setpriv:')) resolveResult(failed('Unable to drop sandbox privileges'))
+      else if (startup.startsWith('setpriv:')) {
+        const operation = /bounding set/iu.test(startup) ? 'capability bounding set' :
+          /groups|gid/iu.test(startup) ? 'group isolation' :
+          /uid/iu.test(startup) ? 'user isolation' :
+          /capabilit/iu.test(startup) ? 'capability isolation' : 'process setup'
+        resolveResult(failed(`Unable to drop sandbox privileges during ${operation}`))
+      }
       else if (startup.includes('ERR_ACCESS_DENIED')) resolveResult(failed('Node worker permission setup failed'))
       else resolveResult(failed(reasons[result] ?? (signal ? 'Worker terminated or exceeded its memory limit' : 'Isolated worker could not complete')))
     })
