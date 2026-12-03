@@ -12,6 +12,15 @@
     {
       "format": "bmplugin/1",
       "hostApiVersion": 1,
+      "version": "1.1.1",
+      "minAppVersion": "0.5.2",
+      "platforms": ["macos", "windows", "linux", "ios", "android", "car", "harmony"],
+      "permissions": [],
+      "changelog": ["新增定位当前播放的双色准星图标，覆盖全部 151 个图标槽位。"]
+    },
+    {
+      "format": "bmplugin/1",
+      "hostApiVersion": 1,
       "version": "1.1.0",
       "minAppVersion": "0.5.2",
       "platforms": ["macos", "windows", "linux", "ios", "android", "car", "harmony"],
