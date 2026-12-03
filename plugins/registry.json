@@ -1,4 +1,6 @@
 {
   "schemaVersion": 1,
-  "revoked": []
+  "revoked": [
+    {"id": "bilimusic-examples.material-icons", "version": "1.0.0"}
+  ]
 }
