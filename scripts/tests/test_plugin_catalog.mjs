@@ -24,11 +24,18 @@ async function workspace(t) {
   const source = join(root, 'source')
   await cp(fixtures, source, {recursive: true})
   // These legacy catalog tests cover declaration/1, independent of live Release assets.
+  const removedPlugins = new Set()
   for (const name of await readdir(join(source, 'packages'))) {
     const folder = join(source, 'packages', name)
     const plugin = JSON.parse(await readFile(join(folder, 'plugin.json')))
-    if (plugin.releases.every(release => release.format === 'bmplugin/1')) await rm(folder, {recursive: true})
+    if (plugin.releases.every(release => release.format === 'bmplugin/1')) {
+      await rm(folder, {recursive: true})
+      removedPlugins.add(plugin.id)
+    }
   }
+  const registryPath = join(source, 'registry.json')
+  const registry = JSON.parse(await readFile(registryPath))
+  await writeFile(registryPath, JSON.stringify({...registry, revoked: registry.revoked.filter(entry => !removedPlugins.has(entry.id))}))
   const output = join(root, 'primary', 'plugin-registry')
   const expiresAt = Math.floor(Date.now() / 1000) + 600
   const options = {source, output, privateKey: privatePath, revision: 1, expiresAt, firstRelease: true}
