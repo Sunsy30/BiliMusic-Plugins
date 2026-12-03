@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "summary": "修复 Linux 插件隔离冒烟在 GitHub Actions 上的启动失败",
+  "platforms": ["linux-x64-deb", "linux-x64-appimage", "linux-arm64-deb", "linux-arm64-appimage"],
+  "detail": "Ubuntu CI 为 Bubblewrap 加载专用 AppArmor 规则，由普通 runner 用户建立隔离，恢复插件收录测试和提交扫描。由收录仓 main 直接交付。"
+}

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['plugins/**', 'scripts/**', 'package*.json', '.github/workflows/plugin-validation.yml']
+    paths: ['plugins/**', 'scripts/**', 'package*.json', '.github/workflows/plugin-validation.yml', '.github/bwrap.apparmor']
   pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -23,7 +23,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: sudo apt-get -qq install -y bubblewrap
+      - name: Set up unprivileged Bubblewrap
+        run: |
+          sudo apt-get -qq install -y apparmor bubblewrap
+          sudo apparmor_parser --replace .github/bwrap.apparmor
       - run: npm ci --ignore-scripts
       - run: node scripts/plugins/catalog.mjs validate
       - run: node --test scripts/tests/*.mjs
@@ -52,7 +55,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: sudo apt-get -qq install -y bubblewrap
+      - name: Set up unprivileged Bubblewrap
+        run: |
+          sudo apt-get -qq install -y apparmor bubblewrap
+          sudo apparmor_parser --replace .github/bwrap.apparmor
       - run: npm ci --ignore-scripts
       - id: scan
         continue-on-error: true

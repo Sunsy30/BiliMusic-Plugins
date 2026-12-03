@@ -1,0 +1,7 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# The hosted runner needs this per-executable rule to create the sandbox.
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
