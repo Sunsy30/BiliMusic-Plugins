@@ -38,7 +38,7 @@ export async function preparePublication({source, previous, output, privateKey, 
   if (mode === 'renew' || revoke) {
     if (!await renewDesktopV4({...keys, revoke})) return {active, status: 'current'}
   } else {
-    await buildDesktopV4({...keys, source, trust, revision, retainRevocations: true,
+    await buildDesktopV4({...keys, source, trust, revision, retainRevocations: true, retainOfficialHistory: true,
       expiresAt: Math.floor(Date.now() / 1000) + desktopSnapshotLifetime})
   }
   const candidate = await verify(output)
@@ -245,9 +245,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const json = JSON.stringify(summary, null, 2) + '\n'
     if (env.PUBLISH_SUMMARY) await writeFile(env.PUBLISH_SUMMARY, json, {flag: 'wx'})
     console.log(json)
-  } catch {
+  } catch (error) {
     const reason = /^(?:Missing environment setting [A-Z_0-9]+|Website SSH (?:check|stage|activate|rollback|discard) failed|Public (?:website|Gitee) snapshot verification failed|Gitee [A-Za-z -]+ failed|Candidate did not advance the active revision and signing window|Publication failed and rollback needs maintainer intervention)$/u
-    const detail = reason.test(error.message) ? ` (${error.message})` : ''
+    const detail = reason.test(error?.message) ? ` (${error.message})` : ''
     console.error(`Plugin catalog publisher failed while ${phase}${detail}.`)
     process.exitCode = 1
   } finally {

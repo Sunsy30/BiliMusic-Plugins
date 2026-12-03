@@ -9,8 +9,9 @@ import {test} from 'node:test'
 import {buildDesktopV4, createDesktopTrust, verifyDesktopV4Snapshot} from '../plugins/catalog.mjs'
 import {buildPluginArchive} from '../plugins/lib/archive.mjs'
 import {runPublication} from '../plugins/publish.mjs'
+import {getPackagePath} from '../plugins/schema.mjs'
 
-async function fixture(t) {
+async function fixture(t, withOfficial = false) {
   const root = await mkdtemp(join(tmpdir(), 'plugin-publish-test-'))
   t.after(() => rm(root, {recursive: true, force: true}))
   const keys = async name => {
@@ -36,6 +37,15 @@ async function fixture(t) {
   const bytes = buildPluginArchive(new Map([['manifest.json', Buffer.from(JSON.stringify({...shared, id, entry: null}))]]))
   await writeFile(join(packages, version + '.bmplugin'), bytes)
   await writeFile(join(packages, 'plugin.json'), JSON.stringify({id, author: author.id, name: 'Accent', description: 'Sample', category: 'theme', keywords: [], releases: [{...shared, changelog: ['Initial release']}]}))
+  if (withOfficial) {
+    const officialId = 'builtin.accent'
+    const folder = join(source, 'packages', officialId)
+    await mkdir(folder)
+    await writeFile(join(source, 'authors', 'builtin.json'), JSON.stringify({...author, id: 'builtin', organization: 'official'}))
+    await writeFile(join(source, 'organizations.json'), JSON.stringify({schemaVersion: 1, organizations: [{id: 'official', name: 'Official', official: true, authors: ['builtin']}]}))
+    await writeFile(join(folder, version + '.bmplugin'), buildPluginArchive(new Map([['manifest.json', Buffer.from(JSON.stringify({...shared, id: officialId, entry: null}))]])))
+    await writeFile(join(folder, 'plugin.json'), JSON.stringify({id: officialId, author: 'builtin', name: 'Official Accent', description: 'Sample', category: 'theme', keywords: [], releases: [{...shared, changelog: ['Initial release']}]}))
+  }
   const now = Math.floor(Date.now() / 1000)
   const trust = join(root, 'trust.json')
   await createDesktopTrust({output: trust, recoveryPrivateKey: rootPrivate, publicKey: signingPublic, epoch: 1, notBefore: now - 60})
@@ -114,4 +124,15 @@ test('the scheduled renewal keeps a fresh catalog and emergency revocations surv
   const retained = await runPublication({...data, remote, mode: 'renew', dryRun: false, output: join(data.root, 'renewal')})
   assert.equal(retained.status, 'current')
   assert.equal(retained.revision, 2)
+})
+
+test('content builds retain signed official history missing from the community source', async t => {
+  const data = await fixture(t, true)
+  await rm(join(data.source, 'packages', 'builtin.accent'), {recursive: true, force: true})
+  await runPublication({...data, dryRun: true})
+  const candidate = await verifyDesktopV4Snapshot({directory: data.output, recoveryPublicKey: data.recoveryPublicKey})
+  assert.deepEqual(candidate.catalog.plugins, data.active.catalog.plugins)
+  const official = candidate.catalog.plugins.find(plugin => plugin.id === 'builtin.accent')
+  const packagePath = getPackagePath(official, official.releases[0])
+  assert.deepEqual(await readFile(join(data.previous, packagePath)), await readFile(join(data.output, packagePath)))
 })

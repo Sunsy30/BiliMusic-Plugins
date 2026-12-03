@@ -13,7 +13,7 @@ export async function sandboxSmoke({manifest, files}) {
   if (process.platform === 'linux') {
     const node = '/sandbox/node'
     const script = '/sandbox/worker.mjs'
-    const isolate = ['--unshare-all', '--die-with-parent', '--ro-bind', '/usr', '/usr',
+    const isolate = ['--unshare-all', '--unshare-user', '--die-with-parent', '--ro-bind', '/usr', '/usr',
       '--ro-bind-try', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
       '--ro-bind', process.execPath, node, '--ro-bind', worker, script,
       '--chdir', '/sandbox', '--uid', '65534', '--gid', '65534',
@@ -39,7 +39,7 @@ export async function sandboxSmoke({manifest, files}) {
     let child
     // Never pass the runner's environment, working directory, or GitHub file commands.
     try {
-      child = spawn(command, commandArgs, {cwd: '/', env: {PATH: '/usr/bin:/bin', LANG: 'C'}, stdio: ['pipe', 'pipe', 'ignore']})
+      child = spawn(command, commandArgs, {cwd: '/', env: {PATH: '/usr/bin:/bin', LANG: 'C'}, stdio: ['pipe', 'pipe', 'pipe']})
     } catch {
       return resolveResult(failed('Unable to start isolated worker'))
     }
@@ -48,6 +48,10 @@ export async function sandboxSmoke({manifest, files}) {
       resolveResult(failed('Worker exceeded the 5-second deadline'))
     }, 5000)
     let output = ''
+    let startup = ''
+    child.stderr.setEncoding('utf8').on('data', data => {
+      if (startup.length < 2048) startup += data.slice(0, 2048)
+    })
     child.stdout.setEncoding('utf8').on('data', data => {
       output += data
       if (output.length > 64) child.kill('SIGKILL')
@@ -67,6 +71,9 @@ export async function sandboxSmoke({manifest, files}) {
       }
       const result = output.trim()
       if (status === 0 && result === 'passed') resolveResult({status: 'passed'})
+      else if (startup.startsWith('bwrap:') && /namespace|uid|gid/iu.test(startup)) resolveResult(failed('OS namespace setup failed'))
+      else if (startup.startsWith('bwrap:')) resolveResult(failed('OS mount or executable setup failed'))
+      else if (startup.includes('ERR_ACCESS_DENIED')) resolveResult(failed('Node worker permission setup failed'))
       else resolveResult(failed(reasons[result] ?? (signal ? 'Worker terminated or exceeded its memory limit' : 'Isolated worker could not complete')))
     })
     const declared = new Set(manifest.permissions.map(permission => permission.name))

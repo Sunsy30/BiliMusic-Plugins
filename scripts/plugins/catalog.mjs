@@ -3,7 +3,7 @@ import {chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile} 
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {isDeepStrictEqual, parseArgs} from 'node:util'
-import {assetLimit, catalogLimit, executablePackageLimit, getAssetPaths, getPackagePath, packageLimit, trustLimit, validateAuthor, validateCatalog, validateCatalogV2, validateCatalogV3, validatePackageForRelease, validatePluginEntry, validateServiceReferences, validateTrustMetadata} from './schema.mjs'
+import {assetLimit, catalogLimit, compareVersions, executablePackageLimit, getAssetPaths, getPackagePath, packageLimit, trustLimit, validateAuthor, validateCatalog, validateCatalogV2, validateCatalogV3, validatePackageForRelease, validatePluginEntry, validateServiceReferences, validateTrustMetadata} from './schema.mjs'
 import {desktopSnapshotLifetime, resolveOrganization, validateCatalogV4, validateDesktopTrust, validateIndexOrganization, validateOrganizations, validateOwnership} from './schema.mjs'
 import {downloadReleaseAsset, validateReleaseUrl} from './lib/release-asset.mjs'
 
@@ -678,7 +678,7 @@ export async function createDesktopTrust({output, recoveryPrivateKey, publicKey,
   return trust
 }
 
-export async function buildDesktopV4({source, output, privateKey, recoveryPublicKey, trust, revision, expiresAt, previous, firstRelease = false, predecessorV3, desktopPublicKey, retainRevocations = false}) {
+export async function buildDesktopV4({source, output, privateKey, recoveryPublicKey, trust, revision, expiresAt, previous, firstRelease = false, predecessorV3, desktopPublicKey, retainRevocations = false, retainOfficialHistory = false}) {
   if (!source || !output || !privateKey || !recoveryPublicKey || !trust || firstRelease === Boolean(previous) || (firstRelease && revision !== 1) || Boolean(predecessorV3) !== Boolean(desktopPublicKey))
     throw new Error('Build V4 requires source, output, signed trust, signing keys and a previous publication or explicit first release')
   const target = resolve(output)
@@ -695,9 +695,10 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
   if (!sameKey(createPublicKey(signer), current.key)) throw new Error('V4 signer does not match desktop trust')
   const {epoch, keyId} = current.trust
   const retained = new Map()
+  let prior
   let floor
   if (previous) {
-    const prior = await verifyDesktopV4(directoryReader(previous), root, secondsNow(), true, retained)
+    prior = await verifyDesktopV4(directoryReader(previous), root, secondsNow(), true, retained)
     if (epoch < prior.trust.epoch || (epoch === prior.trust.epoch && current.digest !== prior.digest)) {
       throw new Error('Desktop trust cannot go backward or change within an epoch')
     }
@@ -707,6 +708,36 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
     const bytes = retained.get(getPackagePath(plugin, release))
     if (bytes?.length === release.size) return bytes
   })
+  if (prior && retainOfficialHistory) {
+    // The submission repository has legacy declarations for the built-ins.
+    // Their independently verified v4 releases are kept in the public mirrors.
+    const official = new Set(authors.filter(author => author.organization?.official).map(author => author.id))
+    const entries = new Map(desktop.plugins.map(plugin => [plugin.id, plugin]))
+    for (const plugin of prior.index.plugins) {
+      if (!official.has(plugin.author)) continue
+      const wire = floor.plugins.find(entry => entry.id === plugin.id)
+      const entry = entries.get(plugin.id)
+      if (entry && entry.author !== wire.author) throw new Error('Official plugin authorship changed')
+      const existing = new Set(entry?.releases.map(release => release.version))
+      const inherited = wire.releases.filter(release => !existing.has(release.version))
+      if (entry) {
+        entry.releases.push(...inherited)
+        entry.releases.sort((left, right) => compareVersions(right.version, left.version))
+      } else {
+        entries.set(wire.id, wire)
+        ownership.set(wire.id, {repository: plugin.repository, supportUrl: plugin.supportUrl, maintainers: plugin.maintainers})
+        for (const path of getAssetPaths(wire)) content.set(path, retained.get(path))
+      }
+      for (const release of inherited) {
+        const path = getPackagePath(wire, release)
+        content.set(path, retained.get(path))
+        const hosted = plugin.releases.find(item => item.version === release.version)?.releaseUrl
+        if (hosted) releaseUrls.set(`${wire.id}/${release.version}`, hosted)
+      }
+    }
+    const orderedIds = [...entries.keys()].sort()
+    desktop.plugins = orderedIds.map(id => entries.get(id))
+  }
   if (floor && retainRevocations) {
     const known = new Set(desktop.revoked.map(({id, version}) => `${id}/${version}`))
     desktop.revoked.push(...floor.revoked.filter(({id, version}) => !known.has(`${id}/${version}`)))
