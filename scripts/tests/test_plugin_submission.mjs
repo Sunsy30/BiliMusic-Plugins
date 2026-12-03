@@ -350,3 +350,30 @@ test('only an explicitly authorized official scan accepts a checked-in device la
   await writeFile(archive, bytes.subarray(0, -1))
   assert.match((await scan(options)).failures.join(), /Invalid Release archive or manifest/)
 })
+
+test('vector icon packages accept explicit path paints and reject unsupported paint syntax', async t => {
+  const fixtures = await fixture(t)
+  const entry = 'icons/atom.json'
+  const document = paint => ({format: 'vector-v1', icons: {play: [{d: 'M1 1h11v11Z', ...paint}]}})
+  const candidate = release('1.0.0', [], {
+    manifest: {entry: null, contributes: {iconThemes: [{id: 'atom', title: 'Atom', entry}]}},
+    files: [[entry, Buffer.from(json(document({fill: '#b11', darkFill: '#FF8FB8CC', stroke: 'none', darkStroke: 'currentColor', strokeWidth: 1.5, opacity: .8})))]]
+  })
+  await fixtures.setPlugin([candidate.metadata], {category: 'theme'})
+  const scanned = await fixtures.scan(candidate)
+  assert.equal(scanned.risk_level, 'L0')
+  assert.equal(scanned.auto_merge_eligible, true)
+  for (const paint of [
+    {fill: 'url(#paint)'}, {darkFill: 'var(--paint)'}, {stroke: 'rgb(1,2,3)'}, {darkStroke: '#abcd'},
+    {fill: '#ab\n'}, {stroke: '#1234567890'}, {fill: 'CURRENTCOLOR'}, {strokeWidth: 0}, {strokeWidth: '1.5'}
+  ]) {
+    assert.throws(
+      () => release('1.0.0', [], {
+        manifest: {entry: null, contributes: {iconThemes: [{id: 'atom', title: 'Atom', entry}]}},
+        files: [[entry, Buffer.from(json(document(paint)))]]
+      }),
+      /Invalid plugin icon theme/,
+      JSON.stringify(paint)
+    )
+  }
+})

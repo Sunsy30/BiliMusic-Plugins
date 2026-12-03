@@ -1,7 +1,7 @@
 {
   "id": "bilimusic-examples.material-icons",
-  "name": "Material 图标（Rounded）",
-  "description": "用 Google Material Symbols Rounded 替换导航、播放、收藏和设置图标，可与任意插件配色搭配。",
+  "name": "Atom Material 图标",
+  "description": "Atom Material 风格彩色和双色图标，适配深浅模式，覆盖导航、播放、音乐库、关注 UP 主文件夹图案和设置。",
   "author": "bilimusic",
   "publisher": "bilimusic-examples",
   "category": "theme",
@@ -9,6 +9,15 @@
   "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic-examples.material-icons",
   "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
   "releases": [
+    {
+      "format": "bmplugin/1",
+      "hostApiVersion": 1,
+      "version": "1.1.0",
+      "minAppVersion": "0.5.2",
+      "platforms": ["macos", "windows", "linux", "ios", "android", "car", "harmony"],
+      "permissions": [],
+      "changelog": ["提供 150 个深浅模式自适应的语义图标，新增 8 枚关注 UP 主文件夹徽章和跟随系统图标。"]
+    },
     {
       "format": "bmplugin/1",
       "hostApiVersion": 1,

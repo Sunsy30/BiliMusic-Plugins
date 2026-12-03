@@ -51,12 +51,11 @@ export function validThemeAsset(kind, bytes) {
 export const ICON_THEME_LIMIT = 256 * 1024
 
 const iconOptions = ['viewBox', 'mode', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin']
-const slotName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
-const validSlot = name => name.length <= 64 && !/\s/.test(name) && slotName.test(name)
+const validSlot = name => name.length <= 64 && /^[a-z]/.test(name) && !/\s/.test(name) && name.split('-').every(part => /^[a-z0-9]+$/.test(part))
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key)
 const pathData = value => typeof value === 'string' && value.length <= 8192 && /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/.test(value)
 const finite = value => typeof value === 'number' && Number.isFinite(value)
-const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
+const decimal = /^[+-]?(?:\d+|\d+\.\d*|\.\d+)$/
 const exponent = /^[+-]?\d+$/
 function validViewBoxNumber(value) {
   const parts = value.split(/[eE]/)
@@ -81,10 +80,19 @@ const iconOption = (key, value) => {
     default: return false
   }
 }
+const iconPaint = value => value === 'none' || value === 'currentColor' ||
+  (typeof value === 'string' && [4, 7, 9].includes(value.length) && /^#[0-9a-f]+$/i.test(value) && !/\s/.test(value))
 const iconPath = value => pathData(value) || (
-  map(value, ['d', 'fillRule', 'opacity'], () => true) && pathData(value.d) &&
-  (!hasOwn(value, 'fillRule') || ['nonzero', 'evenodd'].includes(value.fillRule)) &&
-  (!hasOwn(value, 'opacity') || (finite(value.opacity) && value.opacity >= 0 && value.opacity <= 1))
+  map(value, ['d', 'fillRule', 'opacity', 'fill', 'darkFill', 'stroke', 'darkStroke', 'strokeWidth'], () => true) &&
+  pathData(value.d) && Object.entries(value).every(([key, field]) => {
+    switch (key) {
+      case 'd': return true
+      case 'fillRule': return field === 'nonzero' || field === 'evenodd'
+      case 'opacity': return finite(field) && field >= 0 && field <= 1
+      case 'strokeWidth': return iconOption(key, field)
+      default: return iconPaint(field)
+    }
+  })
 )
 const iconPaths = value => Array.isArray(value) && value.length > 0 && value.length <= 16 && Array.from(value).every(iconPath)
 const iconShape = icon => iconPaths(icon) || (
