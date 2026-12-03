@@ -13,14 +13,23 @@ export async function sandboxSmoke({manifest, files}) {
   if (process.platform === 'linux') {
     const node = '/sandbox/node'
     const script = '/sandbox/worker.mjs'
-    const isolate = ['--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
-      '--new-session', '--cap-drop', 'ALL', '--dir', '/sandbox', '--dev', '/dev',
+    const hosted = process.env.GITHUB_ACTIONS === 'true'
+    // The hosted runner can create the mount and network namespaces as root,
+    // then setpriv removes its IDs, groups and capabilities before Node starts.
+    const namespaces = hosted
+      ? ['--unshare-ipc', '--unshare-pid', '--unshare-net', '--unshare-uts',
+        '--cap-drop', 'ALL', '--cap-add', 'CAP_SETUID', '--cap-add', 'CAP_SETGID', '--cap-add', 'CAP_SETPCAP']
+      : ['--unshare-all', '--unshare-user', '--disable-userns', '--cap-drop', 'ALL']
+    const launcher = hosted
+      ? ['/usr/bin/setpriv', '--reuid=65534', '--regid=65534', '--clear-groups',
+        '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all', '--no-new-privs', '--']
+      : ['--uid', '65534', '--gid', '65534']
+    const isolate = [...namespaces, '--die-with-parent', '--new-session', '--dir', '/sandbox', '--dev', '/dev',
       '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-      '--ro-bind', process.execPath, node, '--ro-bind', worker, script,
-      '--chdir', '/sandbox', '--uid', '65534', '--gid', '65534',
-      node, ...args, '--allow-fs-read=' + script, script]
-    command = process.env.GITHUB_ACTIONS === 'true' ? '/usr/bin/sudo' : '/usr/bin/bwrap'
-    commandArgs = command.endsWith('/sudo') ? ['-n', '/usr/bin/bwrap', ...isolate] : isolate
+      '--ro-bind', process.execPath, node, '--ro-bind', worker, script, '--chdir', '/sandbox',
+      ...launcher, node, ...args, '--allow-fs-read=' + script, script]
+    command = hosted ? '/usr/bin/sudo' : '/usr/bin/bwrap'
+    commandArgs = hosted ? ['-n', '/usr/bin/bwrap', ...isolate] : isolate
   } else if (process.platform === 'darwin') {
     const profile = '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)'
     command = '/usr/bin/sandbox-exec'
@@ -76,11 +85,12 @@ export async function sandboxSmoke({manifest, files}) {
       else if (startup.startsWith('bwrap:')) {
         const operation = /execvp/iu.test(startup) ? 'launching Node' :
           /mount|pivot_root/iu.test(startup) ? 'mounting the sandbox filesystem' :
-          /newroot|oldroot|chdir|symlink|mkdir/iu.test(startup) ? 'creating the sandbox filesystem' :
-          /capset|prctl/iu.test(startup) ? 'dropping capabilities' :
+          /newroot|oldroot|chdir|symlink|mkdir|source path|create file/iu.test(startup) ? 'creating the sandbox filesystem' :
+          /capset|prctl|capability/iu.test(startup) ? 'dropping capabilities' :
           /unknown option/iu.test(startup) ? 'checking the bubblewrap version' : 'initializing the OS sandbox'
         resolveResult(failed(`OS sandbox failed while ${operation}`))
       }
+      else if (startup.startsWith('setpriv:')) resolveResult(failed('Unable to drop sandbox privileges'))
       else if (startup.includes('ERR_ACCESS_DENIED')) resolveResult(failed('Node worker permission setup failed'))
       else resolveResult(failed(reasons[result] ?? (signal ? 'Worker terminated or exceeded its memory limit' : 'Isolated worker could not complete')))
     })
