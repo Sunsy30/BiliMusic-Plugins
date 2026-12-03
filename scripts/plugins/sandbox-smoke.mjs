@@ -13,8 +13,9 @@ export async function sandboxSmoke({manifest, files}) {
   if (process.platform === 'linux') {
     const node = '/sandbox/node'
     const script = '/sandbox/worker.mjs'
-    const isolate = ['--unshare-all', '--unshare-user', '--die-with-parent', '--ro-bind', '/usr', '/usr',
-      '--ro-bind-try', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
+    const isolate = ['--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
+      '--new-session', '--cap-drop', 'ALL', '--dir', '/sandbox', '--dev', '/dev',
+      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
       '--ro-bind', process.execPath, node, '--ro-bind', worker, script,
       '--chdir', '/sandbox', '--uid', '65534', '--gid', '65534',
       node, ...args, '--allow-fs-read=' + script, script]
@@ -72,7 +73,14 @@ export async function sandboxSmoke({manifest, files}) {
       const result = output.trim()
       if (status === 0 && result === 'passed') resolveResult({status: 'passed'})
       else if (startup.startsWith('bwrap:') && /namespace|uid|gid/iu.test(startup)) resolveResult(failed('OS namespace setup failed'))
-      else if (startup.startsWith('bwrap:')) resolveResult(failed('OS mount or executable setup failed'))
+      else if (startup.startsWith('bwrap:')) {
+        const operation = /execvp/iu.test(startup) ? 'launching Node' :
+          /mount|pivot_root/iu.test(startup) ? 'mounting the sandbox filesystem' :
+          /newroot|oldroot|chdir|symlink|mkdir/iu.test(startup) ? 'creating the sandbox filesystem' :
+          /capset|prctl/iu.test(startup) ? 'dropping capabilities' :
+          /unknown option/iu.test(startup) ? 'checking the bubblewrap version' : 'initializing the OS sandbox'
+        resolveResult(failed(`OS sandbox failed while ${operation}`))
+      }
       else if (startup.includes('ERR_ACCESS_DENIED')) resolveResult(failed('Node worker permission setup failed'))
       else resolveResult(failed(reasons[result] ?? (signal ? 'Worker terminated or exceeded its memory limit' : 'Isolated worker could not complete')))
     })
