@@ -1,0 +1,21 @@
+{
+  "id": "bilimusic.safe-area",
+  "name": "异形屏适配",
+  "description": "拖动四边把手微调内容到屏幕边缘的距离，为刘海、挖孔与圆角留出空间。",
+  "author": "bilimusic",
+  "category": "tool",
+  "keywords": ["安全区", "刘海", "圆角"],
+  "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic.safe-area",
+  "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
+  "releases": [
+    {
+      "format": "bmplugin/1",
+      "hostApiVersion": 2,
+      "version": "1.0.0",
+      "minAppVersion": "0.5.2",
+      "platforms": ["android", "harmony"],
+      "permissions": [],
+      "changelog": ["可在插件详情中实时调整、保存或重置四边安全距离。"]
+    }
+  ]
+}

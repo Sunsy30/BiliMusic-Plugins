@@ -155,7 +155,7 @@ const owns = (record, login) => record?.maintainers?.some(person => person.githu
 const loginPattern = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/iu
 
 async function publicRepository(repository) {
-  const match = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/u.exec(repository ?? '')
+  const match = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/tree\/[^?#\s]+)?\/?$/u.exec(repository ?? '')
   if (!match || ['.', '..'].includes(match[2])) return false
   try {
     const token = process.env.REPOSITORY_READ_TOKEN
@@ -217,7 +217,7 @@ async function checkAssets(source, plugin) {
   }
 }
 
-export async function scanSubmission({baseline, source, allowOrganizationUpdates = false, fetchAsset, checkRepository = publicRepository, prAuthor, changedAssets = []}) {
+export async function scanSubmission({baseline, source, allowOrganizationUpdates = false, allowOfficialPackages = false, fetchAsset, checkRepository = publicRepository, prAuthor, changedAssets = []}) {
   const failures = []
   const warnings = []
   const checks = []
@@ -308,20 +308,25 @@ export async function scanSubmission({baseline, source, allowOrganizationUpdates
           [...(permission.scope?.allow ?? []).map(row => row.origin), ...(permission.scope?.origins ?? [])].map(origin => new URL(origin).hostname)))]
         const check = {id: label, ownership: '插件版本', rows, permissions, domains}
         checks.push(check)
-        if (!release.releaseUrl) {
+        const officialPackage = allowOfficialPackages && allowOrganizationUpdates && author.organization?.official &&
+          release.format === 'bmplugin/1' && !release.releaseUrl
+        if (!release.releaseUrl && !officialPackage) {
           if (added.length) failures.push(`${label}: new releases require a hosted .bmplugin asset`)
           else mergeBlocks.add('未提供可审查的托管归档')
           continue
         }
         try {
-          const bytes = await downloadReleaseAsset(release, fetchAsset)
+          const bytes = officialPackage
+            ? await readBounded(join(source, 'packages', id, `${release.version}.bmplugin`), executablePackageLimit)
+            : await downloadReleaseAsset(release, fetchAsset)
           const archive = await verifyExecutableManifest(bytes, plugin, release)
           const scan = scanArchive(archive, {publicSource})
           check.methods = scan.methods
           check.obfuscation = scan.warnings.filter(message => /obfuscation/iu.test(message))
           failures.push(...scan.failures.map(message => `${label}: ${message}`))
           warnings.push(...scan.warnings.map(message => `${label}: ${message}`))
-          if (!declarationOnly(archive)) mergeBlocks.add('归档含入口、权限、非主题能力或允许列表以外的文件')
+          if (archive.manifest.contributes?.deviceLayout) mergeBlocks.add('设备布局声明需要维护者审核')
+          else if (!declarationOnly(archive)) mergeBlocks.add('归档含入口、权限、非主题能力或允许列表以外的文件')
           if (!latest && archive.manifest.entry !== null && (permissions.some(sensitive) || scan.methods.some(method => !/^(?:host\.getInfo|workspace\.getAppearance|(?:settings|storage)\.(?:get|read|scan)|(?:player|library|metadata|lyrics|chapters|statistics)\.(?:getState|getQueue|listPlaylists|listTracks|read|readCurrent|query))$/u.test(method)))) {
             highRisk.add('首次提交的可执行插件使用非只读能力')
           }
@@ -394,11 +399,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       source: {type: 'string'},
       report: {type: 'string'},
       'pr-author': {type: 'string'},
-      'allow-organization-updates': {type: 'boolean'}
+      'allow-organization-updates': {type: 'boolean'},
+      'allow-official-packages': {type: 'boolean'}
     }
   })
   if (!values.baseline || !values.source) throw new Error('Supply --baseline and --source registry directories')
-  const result = await scanSubmission({baseline: values.baseline, source: values.source, prAuthor: values['pr-author'], allowOrganizationUpdates: values['allow-organization-updates']})
+  const result = await scanSubmission({
+    baseline: values.baseline,
+    source: values.source,
+    prAuthor: values['pr-author'],
+    allowOrganizationUpdates: values['allow-organization-updates'],
+    allowOfficialPackages: values['allow-official-packages']
+  })
   const report = submissionReport(result)
   if (values.report) await writeFile(values.report, report)
   else console.log(report)

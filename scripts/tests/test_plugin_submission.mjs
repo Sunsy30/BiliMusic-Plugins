@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {cp, mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {cp, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
@@ -285,4 +285,68 @@ test('a zero-permission vector icon theme qualifies for L0 and invalid paths fai
     await data.setPlugin([extra.metadata], {category: 'theme'})
     assert.equal((await data.scan(extra)).auto_merge_eligible, false)
   }
+})
+
+function deviceLayoutRelease(overrides = {}, title = 'Safe area') {
+  return release(version, [], {
+    manifest: {
+      entry: null,
+      minAppVersion: '0.5.2',
+      platforms: ['android', 'harmony'],
+      contributes: {deviceLayout: {safeArea: {title}}},
+      ...overrides
+    }
+  })
+}
+
+test('a valid declarative device layout passes the submission scan and requires manual review', async t => {
+  const data = await fixture(t)
+  const candidate = deviceLayoutRelease()
+  await data.setPlugin([candidate.metadata], {category: 'theme'})
+  const result = await data.scan(candidate)
+  assert.deepEqual(result.failures, [])
+  assert.deepEqual(result.warnings, [])
+  assert.equal(result.risk_level, 'L1')
+  assert.equal(result.auto_merge_eligible, false)
+  assert.deepEqual(result.reasons, ['设备布局声明需要维护者审核'])
+  for (const platform of ['android', 'harmony']) {
+    assert.doesNotThrow(() => deviceLayoutRelease({platforms: [platform]}, 'A'.repeat(160)))
+  }
+})
+
+test('device layouts reject incompatible SDK versions, app versions and platforms', () => {
+  for (const overrides of [{hostApiVersion: 1}, {minAppVersion: '0.5.1'}, {platforms: ['macos', 'windows']}]) {
+    assert.throws(() => deviceLayoutRelease(overrides), /Device layout requires SDK v2, app 0\.5\.2 and a supported platform/)
+  }
+})
+
+test('device layouts reject empty, whitespace-only and oversized safe-area titles', () => {
+  for (const title of ['', ' \u3000 ', 'A'.repeat(161)]) {
+    assert.throws(() => deviceLayoutRelease({}, title), /Invalid plugin manifest/)
+  }
+})
+
+test('only an explicitly authorized official scan accepts a checked-in device layout archive', async t => {
+  const data = await fixture(t)
+  await rm(join(data.source, 'packages', entry.id), {recursive: true})
+  const registry = new URL('../../plugins/', import.meta.url)
+  for (const directory of [data.baseline, data.source]) {
+    await cp(new URL('authors/bilimusic.json', registry), join(directory, 'authors', 'bilimusic.json'))
+  }
+  const path = 'packages/bilimusic.safe-area'
+  const destination = join(data.source, path)
+  await cp(new URL(`${path}/`, registry), destination, {recursive: true})
+  const scan = options => data.scan(undefined, {prAuthor: 'licpp', ...options})
+  assert.match((await scan({allowOrganizationUpdates: true})).failures.join(), /require a hosted/)
+  assert.match((await scan({allowOfficialPackages: true})).failures.join(), /reserved organization namespace/)
+  const options = {allowOrganizationUpdates: true, allowOfficialPackages: true}
+  const result = await scan(options)
+  assert.deepEqual(result.failures, [])
+  assert.deepEqual(result.warnings, [])
+  assert.equal(result.risk_level, 'L1')
+  assert.equal(result.auto_merge_eligible, false)
+  const archive = join(destination, '1.0.0.bmplugin')
+  const bytes = await readFile(archive)
+  await writeFile(archive, bytes.subarray(0, -1))
+  assert.match((await scan(options)).failures.join(), /Invalid Release archive or manifest/)
 })
