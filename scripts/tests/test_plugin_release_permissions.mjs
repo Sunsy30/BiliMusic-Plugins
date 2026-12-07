@@ -62,6 +62,10 @@ test('a required permission introduced after minAppVersion is rejected', () => {
   assert.doesNotThrow(() => validatePluginEntry(pluginWith({name: 'notifications.send', required: false}, '0.5.0'), false, 'source'))
 })
 
+test('permissions that shipped in 0.4.8 stay installable from 0.4.8', () => {
+  assert.doesNotThrow(() => validatePluginEntry(pluginWith({name: 'player.read', required: true}, '0.4.8'), false, 'source'))
+})
+
 test('every published package still passes the release gate', async () => {
   const packages = await readdir('plugins/packages')
   for (const id of packages) {
