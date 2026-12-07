@@ -59,6 +59,9 @@ test('a required permission introduced after minAppVersion is rejected', () => {
   const permission = {name: 'notifications.send', required: true}
   assert.throws(() => validatePluginEntry(pluginWith(permission, '0.5.0'), false, 'source'), /Invalid release permission introduced version/)
   assert.doesNotThrow(() => validatePluginEntry(pluginWith(permission, '0.5.2'), false, 'source'))
+  const implicitRequired = {name: 'notifications.send'}
+  assert.throws(() => validatePluginEntry(pluginWith(implicitRequired, '0.5.0'), false, 'source'), /Invalid release permission introduced version/)
+  assert.doesNotThrow(() => validatePluginEntry(pluginWith(implicitRequired, '0.5.2'), false, 'source'))
   assert.doesNotThrow(() => validatePluginEntry(pluginWith({name: 'notifications.send', required: false}, '0.5.0'), false, 'source'))
 })
 

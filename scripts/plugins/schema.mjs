@@ -223,7 +223,7 @@ function validateRelease(value, published, executable = false, source = false) {
       requireValue(Buffer.byteLength(entry.name, 'utf8') <= NAME_MAX_BYTES, 'release permission name length')
       requireValue(Object.hasOwn(INTRODUCED_IN, entry.name), 'registered release permission')
       requireValue(entry.required === undefined || typeof entry.required === 'boolean', 'required permission')
-      if (entry.required === true) requireValue(compareVersions(value.minAppVersion, INTRODUCED_IN[entry.name]) >= 0, 'release permission introduced version')
+      if (entry.required !== false) requireValue(compareVersions(value.minAppVersion, INTRODUCED_IN[entry.name]) >= 0, 'release permission introduced version')
       if (entry.platforms !== undefined) validateList(entry.platforms, 'permission platforms', platforms.length, platform => requireValue(value.platforms.includes(platform), 'permission platform'), 1)
       if (entry.scope !== undefined) {
         requireValue(entry.scope !== null && typeof entry.scope === 'object' && !Array.isArray(entry.scope), 'release permission scope')
