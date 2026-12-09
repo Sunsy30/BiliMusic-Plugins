@@ -24,6 +24,17 @@ bilimusic-plugin dev
 
 `dev` 启动回环目录并输出可复制的宿主启动命令。在已安装依赖的 BiliMusic 宿主源码根目录运行，使用独立的桌面应用标识、临时公钥和目录地址。平台须在清单声明，支持的值为 `macos`、`windows`、`linux`、`ios`、`android`、`car` 和 `harmony`。引擎要求见[插件开发者指南](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md)。
 
+## 校验器与权限表
+
+本仓库的发布校验与宿主共用同一份权限定义：
+
+- 来源：`licpp/BiliMusic-Desktop` 的 `packages/plugin-sdk/permissions.json`（生成 `packages/plugin-sdk/permissions.mjs`）与 `scripts/plugins/schema.mjs`；
+- 副本：`scripts/plugins/lib/permissions.mjs`，逐字复制生成物，`scripts/plugins/schema.mjs` 从它读取权限名、引入版本与上限；
+- 记录：`scripts/plugins/lib/permissions.meta.json` 保存宿主提交、SDK 版本和副本的 sha256；
+- 刷新：在宿主仓库运行 `npm run plugins:permissions`，复制新的 `permissions.mjs` 与 `schema.mjs`，更新 meta 里的 `commit`、`sdkVersion` 和 `sha256`，再执行 `node --test scripts/tests/*.mjs`。
+
+测试会拒绝与 meta 记录不一致的副本，避免两仓校验规则悄悄漂移。
+
 ## 准备 PR
 
 - 上传 `.bmplugin` 到 GitHub Release，再执行 `npx @bilimusic/plugin-tools publish . --release-url <资产HTTPS地址>`。工具检查本机测试、两次确定性构建、远端包和现有版本，提交纯 JSON 元数据。使用 `--dry-run` 离线预览。

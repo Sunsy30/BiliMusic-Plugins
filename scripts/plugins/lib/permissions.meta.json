@@ -1,0 +1,8 @@
+{
+  "source": "https://github.com/licpp/BiliMusic-Desktop",
+  "path": "packages/plugin-sdk/permissions.mjs",
+  "permissionsJson": "packages/plugin-sdk/permissions.json",
+  "commit": "2002c9d8",
+  "sdkVersion": "1.0.0",
+  "sha256": "1d16a1049efadfe75f9745122bb6aaa3f7214aefd555d388a5831cf3949a1dc3"
+}
