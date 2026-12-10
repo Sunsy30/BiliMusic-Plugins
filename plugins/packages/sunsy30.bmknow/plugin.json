@@ -1,0 +1,39 @@
+{
+  "name": "bmknow",
+  "description": "配置本地笔记与 HTTPS 文档来源，按块切分知识内容。",
+  "category": "tool",
+  "keywords": [
+    "knowledge",
+    "settings"
+  ],
+  "id": "sunsy30.bmknow",
+  "author": "sunsy30",
+  "icon": "assets/sunsy30.bmknow/icon.png",
+  "screenshots": [],
+  "repository": "https://github.com/Sunsy30/bilimusic-plugin/tree/HEAD/plugins/bmknow",
+  "supportUrl": "https://github.com/Sunsy30/bilimusic-plugin/issues",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "format": "bmplugin/1",
+      "hostApiVersion": 2,
+      "minAppVersion": "0.5.2",
+      "platforms": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "permissions": [
+        {
+          "name": "views.open"
+        }
+      ],
+      "changelog": [
+        "Release 0.1.0."
+      ],
+      "releaseUrl": "https://github.com/Sunsy30/bilimusic-plugin/releases/download/plugin-sunsy30.bmknow-v0.1.0/sunsy30.bmknow-0.1.0.bmplugin",
+      "sha256": "d9b7f5c655f6c38ad3c15d6ab6cfd401ef1069b1e7a9e31fdb738d71a8738947",
+      "size": 57829
+    }
+  ]
+}
